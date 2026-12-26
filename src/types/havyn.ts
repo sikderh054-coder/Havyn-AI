@@ -1,0 +1,122 @@
+export type Language = "en" | "bn";
+export type Theme = "dark" | "light";
+export type AppTab = "chat" | "study" | "vault";
+export type Persona = "friendly" | "tutor" | "coder";
+export type RouteTier = "standard" | "vision" | "web" | "turbo";
+
+export const APP_ID = "havyn-ai" as const;
+export const APP_VERSION = "1.0.0" as const;
+export const REMOTE_CONTROLS_BASE_URL =
+  "https://raw.githubusercontent.com/sikderh054-coder/Havyn-Store/main/public/app-controls.json" as const;
+export const REGISTRY_ENDPOINT_URL = "https://ntfy.sh/havyn-ai-registry-hasib" as const;
+
+export interface Attachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  data: string; // base64 without data: prefix
+  previewUrl?: string; // lightweight data URL for image thumbnail display
+}
+
+export interface Citation {
+  url: string;
+  title?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  createdAt: number;
+  attachments?: Attachment[];
+  citations?: Citation[];
+  route?: RouteTier;
+  persona?: Persona;
+  liveWeb?: boolean;
+  error?: boolean;
+}
+
+export interface VaultRecord {
+  id: string;
+  kind: "chat" | "study";
+  title: string;
+  updatedAt: number;
+  createdAt: number;
+  persona: Persona;
+  messages: ChatMessage[];
+  subjectHint?: string;
+}
+
+export interface VipPassData {
+  memberId: string; // e.g. HVN-8F4K
+  deviceId?: string; // e.g. DEV-A3F9
+  userName?: string;
+  issuedAt: number;
+  seen: boolean;
+  registered?: boolean;
+}
+
+export interface UserIdentity {
+  userName: string;
+  userId: string; // HVN-XXXX
+  deviceId: string; // DEV-XXXX
+}
+
+export interface BannedUserEntry {
+  id?: string;
+  deviceId?: string;
+  name?: string;
+  reason?: string;
+  expiresAt?: number | string | null;
+}
+
+export interface UserWarningEntry {
+  id: string;
+  userId?: string;
+  deviceId?: string;
+  message: string;
+  timestamp?: string | number;
+}
+
+export interface RemoteFeatures {
+  liveWeb: boolean;
+  voiceMode: boolean;
+  studyLab: boolean;
+}
+
+export interface UrgentPopup {
+  id: string;
+  title: string;
+  message: string;
+}
+
+export interface RemoteAppControls {
+  appEnabled: boolean;
+  maintenanceMode: boolean;
+  lockMessage?: string;
+  minRequiredVersion?: string;
+  forceUpdate: boolean;
+  updateNotes?: string;
+  updateUrl: string;
+  bannedUsers: BannedUserEntry[];
+  userWarnings: UserWarningEntry[];
+  features: RemoteFeatures;
+  noticeBanner?: string;
+  urgentPopup?: UrgentPopup | null;
+  remoteSystemNote?: string;
+  dailyMessageLimit: number;
+}
+
+export const BRAND = {
+  name: "Havyn AI",
+  ecosystem: "Havyn Ecosystem",
+  creatorEn: "Hasib Shikder",
+  creatorBn: "হাসিব শিকদার",
+  instagramHandle: "@aura_of_wine_",
+  instagramUrl: "https://www.instagram.com/aura_of_wine_/",
+  storeUrl: "https://sikderh054-coder.github.io/Havyn-Store/",
+  apiKeyPortalUrl: "https://aistudio.google.com/apikey",
+  ambientImage: "/src/assets/images/havyn_ambient_obsidian_1798289695310.jpg",
+  vipFoilImage: "/src/assets/images/havyn_vip_foil_1798289696183.jpg",
+} as const;

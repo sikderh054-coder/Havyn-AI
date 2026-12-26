@@ -1,0 +1,6 @@
+{
+  "name": "Havyn AI",
+  "description": "Havyn AI — Next-generation Liquid Glassmorphism AI assistant, Study & Math Lab, and offline Saved Vault engineered exclusively by Hasib Shikder.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

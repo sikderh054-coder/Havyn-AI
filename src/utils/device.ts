@@ -1,0 +1,239 @@
+import { UserIdentity } from "../types/havyn";
+import { REGISTRY_ENDPOINT_URL } from "../types/havyn";
+
+const IDENTITY_KEYS = {
+  userName: "havyn_user_name",
+  userId: "havyn_user_id",
+  deviceId: "havyn_device_id",
+  registeredFlag: "havyn_registry_sent_v1",
+  dismissedWarnings: "havyn_dismissed_warnings_v1",
+  dismissedPopups: "havyn_dismissed_popups_v1",
+  dismissedBanner: "havyn_dismissed_banner_v1",
+  dailyCountPrefix: "havyn_daily_msg_count_",
+} as const;
+
+// Deterministic FNV-1a 32-bit hash folded into a 4-character uppercase hex code
+function hashToHex4(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  const unsigned = hash >>> 0;
+  // Fold upper and lower 16 bits for strong distribution in 4 hex chars
+  const folded = ((unsigned >>> 16) ^ (unsigned & 0xffff)) & 0xffff;
+  return folded.toString(16).toUpperCase().padStart(4, "0");
+}
+
+/**
+ * Computes a persistent hardware-derived Device Fingerprint (DEV-XXXX)
+ * from immutable device properties so reinstalling cannot bypass bans.
+ */
+export function computeDeviceFingerprint(): string {
+  try {
+    const ua = typeof navigator !== "undefined" ? navigator.userAgent || "unknown-ua" : "ssr-ua";
+    const screenDim =
+      typeof screen !== "undefined" ? `${screen.width || 0}x${screen.height || 0}` : "0x0";
+    const cores =
+      typeof navigator !== "undefined" ? String(navigator.hardwareConcurrency || 0) : "0";
+    const tz =
+      typeof Intl !== "undefined"
+        ? Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+        : "UTC";
+
+    const rawSignature = `${ua}|${screenDim}|${cores}|${tz}`;
+    return `DEV-${hashToHex4(rawSignature)}`;
+  } catch {
+    return "DEV-0000";
+  }
+}
+
+export function generateUserId(): string {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(4));
+  const suffix = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
+  return `HVN-${suffix}`;
+}
+
+export function loadOrCreateDeviceId(): string {
+  const computed = computeDeviceFingerprint();
+  try {
+    // Always keep the deterministic hardware fingerprint authoritative
+    localStorage.setItem(IDENTITY_KEYS.deviceId, computed);
+  } catch {
+    // Ignore storage errors
+  }
+  return computed;
+}
+
+export function loadUserIdentity(): UserIdentity | null {
+  try {
+    const userId = localStorage.getItem(IDENTITY_KEYS.userId) || "";
+    const userName = localStorage.getItem(IDENTITY_KEYS.userName) || "";
+    const deviceId = loadOrCreateDeviceId();
+    if (!userId && !userName) return null;
+    return { userName, userId, deviceId };
+  } catch {
+    return null;
+  }
+}
+
+export function saveUserIdentity(identity: UserIdentity): void {
+  try {
+    localStorage.setItem(IDENTITY_KEYS.userName, identity.userName.trim());
+    localStorage.setItem(IDENTITY_KEYS.userId, identity.userId.trim());
+    localStorage.setItem(IDENTITY_KEYS.deviceId, identity.deviceId.trim());
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function hasRegisteredWithCommandCenter(): boolean {
+  try {
+    return localStorage.getItem(IDENTITY_KEYS.registeredFlag) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export async function registerUserToCommandCenter(payload: {
+  name: string;
+  id: string;
+  deviceId: string;
+}): Promise<void> {
+  try {
+    await fetch(REGISTRY_ENDPOINT_URL, {
+      method: "POST",
+      body: JSON.stringify({
+        name: payload.name.trim(),
+        id: payload.id.trim(),
+        deviceId: payload.deviceId.trim(),
+        joinedAt: new Date().toISOString(),
+      }),
+    });
+    try {
+      localStorage.setItem(IDENTITY_KEYS.registeredFlag, "1");
+    } catch {
+      // Ignore storage errors
+    }
+  } catch {
+    // Silent fire-and-forget registration; never block user entry
+  }
+}
+
+// Daily message cap helpers
+function getTodayKey(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${IDENTITY_KEYS.dailyCountPrefix}${y}-${m}-${d}`;
+}
+
+export function getDailyMessageCount(): number {
+  try {
+    const raw = localStorage.getItem(getTodayKey());
+    const n = raw ? parseInt(raw, 10) : 0;
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function incrementDailyMessageCount(): number {
+  const next = getDailyMessageCount() + 1;
+  try {
+    localStorage.setItem(getTodayKey(), String(next));
+  } catch {
+    // Ignore storage errors
+  }
+  return next;
+}
+
+// Dismissed alerts storage
+function loadStringList(key: string): string[] {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveStringList(key: string, items: string[]): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(items.slice(-200)));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadDismissedWarningIds(): string[] {
+  return loadStringList(IDENTITY_KEYS.dismissedWarnings);
+}
+
+export function addDismissedWarningId(id: string): string[] {
+  const existing = loadDismissedWarningIds();
+  if (existing.includes(id)) return existing;
+  const next = [...existing, id];
+  saveStringList(IDENTITY_KEYS.dismissedWarnings, next);
+  return next;
+}
+
+export function loadDismissedPopupIds(): string[] {
+  return loadStringList(IDENTITY_KEYS.dismissedPopups);
+}
+
+export function addDismissedPopupId(id: string): string[] {
+  const existing = loadDismissedPopupIds();
+  if (existing.includes(id)) return existing;
+  const next = [...existing, id];
+  saveStringList(IDENTITY_KEYS.dismissedPopups, next);
+  return next;
+}
+
+export function loadDismissedBanner(): string {
+  try {
+    return localStorage.getItem(IDENTITY_KEYS.dismissedBanner) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function saveDismissedBanner(text: string): void {
+  try {
+    localStorage.setItem(IDENTITY_KEYS.dismissedBanner, text);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+// Semver compare: returns -1 if a < b, 0 if equal, 1 if a > b
+export function compareVersions(a: string, b: string): number {
+  const pa = a.split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = b.split(".").map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i++) {
+    const va = pa[i] ?? 0;
+    const vb = pb[i] ?? 0;
+    if (va < vb) return -1;
+    if (va > vb) return 1;
+  }
+  return 0;
+}
+
+export function safeExternalUrl(raw: string | undefined, fallback: string): string {
+  if (!raw || typeof raw !== "string") return fallback;
+  const trimmed = raw.trim();
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString();
+    }
+  } catch {
+    // Invalid URL
+  }
+  return fallback;
+}
