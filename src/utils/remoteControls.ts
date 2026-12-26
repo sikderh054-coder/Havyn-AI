@@ -272,7 +272,7 @@ export async function fetchRemoteAppControls(): Promise<RemoteAppControls | null
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 8000);
   try {
-    const url = `${REMOTE_CONTROLS_BASE_URL}?cb=${Date.now()}`;
+    const url = `${REMOTE_CONTROLS_BASE_URL}?t=${Date.now()}`;
     const res = await fetch(url, {
       cache: "no-store",
       signal: controller.signal,

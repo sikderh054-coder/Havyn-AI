@@ -109,6 +109,7 @@ export default function App() {
 
   // Remote Command Center state
   const [controls, setControls] = useState<RemoteAppControls>(DEFAULT_REMOTE_CONTROLS);
+  const [retryingControls, setRetryingControls] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [dismissedWarnings, setDismissedWarnings] = useState<string[]>(() =>
     loadDismissedWarningIds()
@@ -222,6 +223,41 @@ export default function App() {
         });
       }
 
+      const isProfileMissing =
+        !syncedPass?.registered ||
+        !(storedIdentity?.userName || syncedPass?.userName) ||
+        !(storedIdentity?.userId || syncedPass?.memberId);
+
+      if (storedKey && isProfileMissing) {
+        const returning = await lookupReturningUser({
+          apiKey: storedKey,
+          deviceId: resolvedDeviceId,
+        });
+        if (!active) return;
+        if (returning) {
+          const restoredPass: VipPassData = {
+            memberId: returning.id,
+            deviceId: resolvedDeviceId,
+            userName: returning.name,
+            issuedAt: syncedPass?.issuedAt || Date.now(),
+            seen: true,
+            registered: true,
+          };
+          saveVipPass(restoredPass);
+          setVipPass(restoredPass);
+          const restoredIdentity: UserIdentity = {
+            userName: returning.name,
+            userId: returning.id,
+            deviceId: resolvedDeviceId,
+          };
+          saveUserIdentity(restoredIdentity);
+          setUserIdentity(restoredIdentity);
+          setShowVipModal(false);
+          setBooting(false);
+          return;
+        }
+      }
+
       if (storedKey && syncedPass && (!syncedPass.seen || !syncedPass.registered)) {
         setShowVipModal(true);
       }
@@ -247,30 +283,34 @@ export default function App() {
     };
   }, [apiKey]);
 
-  // Real-time Remote Command Center sync (on startup, on resume/focus, and every 15s)
-  useEffect(() => {
-    let cancelled = false;
-    const syncControls = async () => {
+  // Real-time Remote Command Center sync (on launch, on resume/focus, and every 10s)
+  const syncControlsNow = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setRetryingControls(true);
+    try {
       const next = await fetchRemoteAppControls();
-      if (!cancelled && next) {
+      if (next) {
         setControls(next);
         setNowMs(Date.now());
         setDailyUsed(getDailyMessageCount());
       }
-    };
+    } finally {
+      if (showSpinner) setRetryingControls(false);
+    }
+  }, []);
 
-    void syncControls();
+  useEffect(() => {
+    void syncControlsNow(false);
 
     const intervalId = window.setInterval(() => {
-      void syncControls();
-    }, 15000);
+      void syncControlsNow(false);
+    }, 10000);
 
     const handleFocus = () => {
-      void syncControls();
+      void syncControlsNow(false);
     };
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {
-        void syncControls();
+        void syncControlsNow(false);
       }
     };
 
@@ -278,12 +318,11 @@ export default function App() {
     document.addEventListener("visibilitychange", handleVisibility);
 
     return () => {
-      cancelled = true;
       window.clearInterval(intervalId);
       window.removeEventListener("focus", handleFocus);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, []);
+  }, [syncControlsNow]);
 
   // Derive active ban, warning, urgent popup, force update, and global lock
   const effectiveIdentity: UserIdentity = useMemo(
@@ -915,39 +954,39 @@ export default function App() {
     return items;
   }, [controls.features.studyLab, t.tabChat, t.tabStudy, t.tabVault]);
 
-  // Render blocking remote security overlays in strict priority order
-  const renderBlockingOverlays = () => {
-    if (activeBan) {
-      return (
-        <AccountSuspendedOverlay
-          ban={activeBan}
-          identity={effectiveIdentity}
-          nowMs={nowMs}
-          language={language}
-        />
-      );
-    }
-    if (isForceUpdateRequired) {
-      return (
-        <ForceUpdateOverlay
-          minRequiredVersion={controls.minRequiredVersion}
-          updateNotes={controls.updateNotes}
-          updateUrl={controls.updateUrl}
-          language={language}
-        />
-      );
-    }
-    if (appLockMode) {
-      return (
-        <AppLockOverlay
-          mode={appLockMode}
-          message={controls.maintenanceMessage || controls.lockMessage}
-          language={language}
-        />
-      );
-    }
-    return null;
-  };
+  // Render highest-priority blocking overlays (completely hides app UI underneath)
+  const blockingOverlay = activeBan ? (
+    <AccountSuspendedOverlay
+      ban={activeBan}
+      identity={effectiveIdentity}
+      nowMs={nowMs}
+      language={language}
+    />
+  ) : appLockMode ? (
+    <AppLockOverlay
+      mode={appLockMode}
+      message={controls.maintenanceMessage || controls.lockMessage}
+      language={language}
+      onRetry={() => void syncControlsNow(true)}
+      retrying={retryingControls}
+    />
+  ) : isForceUpdateRequired ? (
+    <ForceUpdateOverlay
+      minRequiredVersion={controls.minRequiredVersion}
+      updateNotes={controls.updateNotes}
+      updateUrl={controls.updateUrl}
+      language={language}
+    />
+  ) : null;
+
+  if (blockingOverlay) {
+    return (
+      <>
+        <AmbientBackdrop />
+        {blockingOverlay}
+      </>
+    );
+  }
 
   if (booting) {
     return (
@@ -978,7 +1017,6 @@ export default function App() {
           onClose={() => setBrandOpen(false)}
           onViewPass={() => setShowVipModal(true)}
         />
-        {renderBlockingOverlays()}
       </>
     );
   }
@@ -1246,9 +1284,6 @@ export default function App() {
             onDismiss={(id) => setDismissedPopups(addDismissedPopupId(id))}
           />
         )}
-
-      {/* Priority Blocking Command Center Overlays */}
-      {renderBlockingOverlays()}
     </div>
   );
 }

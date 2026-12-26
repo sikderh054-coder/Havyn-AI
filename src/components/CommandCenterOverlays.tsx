@@ -9,6 +9,7 @@ import {
   Lock,
   Megaphone,
   MessageSquareWarning,
+  RefreshCw,
   ShieldAlert,
   Wrench,
   X,
@@ -42,10 +43,14 @@ export function AppLockOverlay({
   mode,
   message,
   language,
+  onRetry,
+  retrying,
 }: {
   mode: "disabled" | "maintenance";
   message?: string;
   language: Language;
+  onRetry?: () => void;
+  retrying?: boolean;
 }) {
   const isMaintenance = mode === "maintenance";
   const defaultTitle = isMaintenance
@@ -65,8 +70,8 @@ export function AppLockOverlay({
     : "Access to Havyn AI has been temporarily paused by the owner. The app will unlock automatically as soon as service resumes.";
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-5">
-      <div className="absolute inset-0 bg-[#070B16]/90 backdrop-blur-2xl" />
+    <div className="fixed inset-0 z-[99999] flex items-center justify-center p-5">
+      <div className="absolute inset-0 bg-[#070B16]/95 backdrop-blur-2xl" />
       <div className="glass-panel-strong animate-panel-in relative z-10 flex w-full max-w-[440px] flex-col items-center rounded-[30px] border border-cyan-400/25 p-7 text-center shadow-[0_32px_80px_-20px_rgba(0,0,0,0.9)]">
         <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-amber-400/30 bg-amber-400/12 text-amber-300 shadow-[0_0_32px_-8px_rgba(251,191,36,0.45)]">
           {isMaintenance ? <Wrench className="h-7 w-7" /> : <Lock className="h-7 w-7" />}
@@ -81,10 +86,23 @@ export function AppLockOverlay({
         <p className="mt-3 text-sm leading-relaxed text-slate-200 whitespace-pre-wrap">
           {message || defaultBody}
         </p>
-        <p className="mt-5 text-[11px] text-slate-400">
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            disabled={retrying}
+            className="mt-6 inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border border-cyan-300/35 bg-gradient-to-r from-cyan-400 to-indigo-500 px-5 text-sm font-semibold text-white shadow-[0_0_28px_-6px_rgba(34,211,238,0.5)] transition-transform hover:scale-[1.01] active:scale-[0.985] disabled:opacity-60"
+          >
+            <RefreshCw className={`h-4 w-4 ${retrying ? "animate-spin" : ""}`} />
+            <span>
+              {language === "bn" ? "পুনরায় সংযোগ করুন" : "Retry Connection"}
+            </span>
+          </button>
+        )}
+        <p className="mt-4 text-[11px] text-slate-400">
           {language === "bn"
-            ? "স্বয়ংক্রিয়ভাবে ৩০ সেকেন্ড পরপর স্ট্যাটাস চেক করা হচ্ছে..."
-            : "Checking live status automatically every 30 seconds..."}
+            ? "স্বয়ংক্রিয়ভাবে ১০ সেকেন্ড পরপর স্ট্যাটাস চেক করা হচ্ছে..."
+            : "Checking live status automatically every 10 seconds..."}
         </p>
       </div>
     </div>
@@ -159,8 +177,8 @@ export function AccountSuspendedOverlay({
       : "Your access to Havyn AI has been suspended by the administrator (Hasib Shikder) for violating platform guidelines. Reach out to @aura_of_wine_ if you believe this is a mistake.";
 
   return (
-    <div className="fixed inset-0 z-[110] flex items-center justify-center p-5">
-      <div className="absolute inset-0 bg-[#0A060E]/92 backdrop-blur-2xl" />
+    <div className="fixed inset-0 z-[99999] flex items-center justify-center p-5">
+      <div className="absolute inset-0 bg-[#0A060E]/95 backdrop-blur-2xl" />
       <div className="glass-panel-strong animate-panel-in relative z-10 w-full max-w-[460px] rounded-[30px] border border-rose-500/35 bg-[#160B14]/80 p-7 text-center shadow-[0_32px_90px_-20px_rgba(225,29,72,0.35)]">
         <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl border border-rose-400/35 bg-rose-500/15 text-rose-300 shadow-[0_0_32px_-8px_rgba(244,63,94,0.5)]">
           <Ban className="h-8 w-8" />
@@ -249,7 +267,7 @@ export function DirectWarningModal({
   const modalTitle = warning.title?.trim() || "Important Notice";
   return (
     <div
-      className="fixed inset-0 z-[95] flex items-center justify-center p-4"
+      className="fixed inset-0 z-[99998] flex items-center justify-center p-4"
       role="alertdialog"
       aria-modal="true"
       aria-label={modalTitle}
@@ -304,7 +322,7 @@ export function UrgentBroadcastModal({
 }) {
   return (
     <div
-      className="fixed inset-0 z-[90] flex items-center justify-center p-4"
+      className="fixed inset-0 z-[99997] flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-label={popup.title}

@@ -258,9 +258,11 @@ export async function lookupReturningUser(params: {
     // Search newest entries first so the latest name/ID registration wins
     for (let i = lines.length - 1; i >= 0; i--) {
       try {
-        const envelope = JSON.parse(lines[i]) as { message?: string };
-        if (typeof envelope?.message !== "string") continue;
-        const entry = JSON.parse(envelope.message) as {
+        const envelope = JSON.parse(lines[i]) as { event?: string; message?: unknown };
+        if (envelope?.event !== "message") continue;
+        const rawMsg = envelope.message;
+        if (!rawMsg) continue;
+        const entry = (typeof rawMsg === "string" ? JSON.parse(rawMsg) : rawMsg) as {
           name?: string;
           userName?: string;
           id?: string;
@@ -268,20 +270,21 @@ export async function lookupReturningUser(params: {
           deviceId?: string;
           keyHash?: string;
         };
+        if (!entry || typeof entry !== "object") continue;
         const name =
-          typeof entry?.userName === "string" && entry.userName.trim()
+          typeof entry.userName === "string" && entry.userName.trim()
             ? entry.userName.trim()
-            : typeof entry?.name === "string"
+            : typeof entry.name === "string"
             ? entry.name.trim()
             : "";
         const id =
-          typeof entry?.userId === "string" && entry.userId.trim()
+          typeof entry.userId === "string" && entry.userId.trim()
             ? entry.userId.trim()
-            : typeof entry?.id === "string"
+            : typeof entry.id === "string"
             ? entry.id.trim()
             : "";
-        const entryDevice = typeof entry?.deviceId === "string" ? entry.deviceId.trim().toUpperCase() : "";
-        const entryKeyHash = typeof entry?.keyHash === "string" ? entry.keyHash.trim().toUpperCase() : "";
+        const entryDevice = typeof entry.deviceId === "string" ? entry.deviceId.trim().toUpperCase() : "";
+        const entryKeyHash = typeof entry.keyHash === "string" ? entry.keyHash.trim().toUpperCase() : "";
 
         if (!name || !id) continue;
 
