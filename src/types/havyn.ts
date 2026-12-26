@@ -66,6 +66,7 @@ export interface UserIdentity {
 export interface BannedUserEntry {
   id?: string;
   userId?: string;
+  targetId?: string;
   deviceId?: string;
   keyHash?: string;
   name?: string;
@@ -76,7 +77,9 @@ export interface BannedUserEntry {
 
 export interface UserWarningEntry {
   id: string;
+  title?: string;
   userId?: string;
+  targetId?: string;
   deviceId?: string;
   keyHash?: string;
   message: string;

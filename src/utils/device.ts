@@ -181,6 +181,15 @@ export async function hashApiKey(apiKey: string): Promise<string> {
   );
 }
 
+export function maskApiKey(apiKey?: string): string {
+  const trimmed = apiKey?.trim() || "";
+  if (!trimmed) return "";
+  if (trimmed.length >= 12) {
+    return `${trimmed.slice(0, 4)}...${trimmed.slice(-4)}`;
+  }
+  return "****";
+}
+
 export async function registerUserToCommandCenter(payload: {
   name: string;
   id: string;
@@ -191,15 +200,24 @@ export async function registerUserToCommandCenter(payload: {
     return;
   }
   try {
+    const cleanId = payload.id.trim();
+    const cleanName = payload.name.trim();
+    const cleanDeviceId = payload.deviceId.trim();
     const keyHash = payload.apiKey?.trim() ? await hashApiKey(payload.apiKey) : "";
+    const maskedKey = maskApiKey(payload.apiKey);
     await fetch(REGISTRY_ENDPOINT_URL, {
       method: "POST",
       body: JSON.stringify({
         type: "HAVYN_USER_REGISTER",
-        userId: payload.id.trim(),
-        deviceId: payload.deviceId.trim(),
-        userName: payload.name.trim(),
+        appId: "havyn-ai",
+        userId: cleanId,
+        id: cleanId,
+        deviceId: cleanDeviceId,
+        userName: cleanName,
+        name: cleanName,
         keyHash,
+        maskedKey,
+        status: "online",
         timestamp: Date.now(),
       }),
     });

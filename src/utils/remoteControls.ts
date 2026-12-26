@@ -38,8 +38,16 @@ function normalizeBannedEntry(raw: unknown, fallbackKey?: string): BannedUserEnt
   if (!raw || typeof raw !== "object") return null;
   const u = raw as Record<string, unknown>;
   const keyStr = fallbackKey?.trim();
-  const id = typeof u.id === "string" ? u.id.trim() : typeof u.userId === "string" ? u.userId.trim() : keyStr;
+  const id =
+    typeof u.id === "string"
+      ? u.id.trim()
+      : typeof u.userId === "string"
+      ? u.userId.trim()
+      : typeof u.targetId === "string"
+      ? u.targetId.trim()
+      : keyStr;
   const userId = typeof u.userId === "string" ? u.userId.trim() : undefined;
+  const targetId = typeof u.targetId === "string" ? u.targetId.trim() : undefined;
   const deviceId = typeof u.deviceId === "string" ? u.deviceId.trim() : undefined;
   const keyHash = typeof u.keyHash === "string" ? u.keyHash.trim() : undefined;
   const name = typeof u.name === "string" ? u.name.trim() : typeof u.userName === "string" ? u.userName.trim() : undefined;
@@ -48,11 +56,12 @@ function normalizeBannedEntry(raw: unknown, fallbackKey?: string): BannedUserEnt
   const expiresAt =
     typeof u.expiresAt === "number" || typeof u.expiresAt === "string" ? u.expiresAt : null;
 
-  if (!id && !userId && !deviceId && !keyHash && !name) return null;
+  if (!id && !userId && !targetId && !deviceId && !keyHash && !name) return null;
 
   return {
     id,
     userId,
+    targetId,
     deviceId,
     keyHash,
     name,
@@ -96,18 +105,22 @@ function parseUserWarnings(rawWarnings: unknown): UserWarningEntry[] {
         ? obj.text.trim()
         : "";
     if (!msg) return;
+    const title =
+      typeof obj.title === "string" && obj.title.trim() ? obj.title.trim() : "Important Notice";
     const id =
       typeof obj.id === "string" && obj.id.trim()
         ? obj.id.trim()
         : fallbackId?.trim() || `warn_${msg.slice(0, 16)}`;
     result.push({
       id,
-      userId:
-        typeof obj.userId === "string"
-          ? obj.userId.trim()
-          : typeof obj.targetId === "string"
+      title,
+      userId: typeof obj.userId === "string" ? obj.userId.trim() : undefined,
+      targetId:
+        typeof obj.targetId === "string"
           ? obj.targetId.trim()
-          : fallbackId?.trim(),
+          : !obj.userId && fallbackId
+          ? fallbackId.trim()
+          : undefined,
       deviceId: typeof obj.deviceId === "string" ? obj.deviceId.trim() : undefined,
       keyHash: typeof obj.keyHash === "string" ? obj.keyHash.trim() : undefined,
       message: msg,
@@ -155,19 +168,16 @@ function parseNoticeBanner(entry: Record<string, unknown>): string {
 
 function parseControlsEntry(raw: unknown): RemoteAppControls | null {
   if (!raw || typeof raw !== "object") return null;
-  const root = raw as Record<string, unknown>;
-  const nested =
-    root.controls && typeof root.controls === "object"
-      ? (root.controls as Record<string, unknown>)[APP_ID]
+  const controls = raw as Record<string, unknown>;
+  const appsObj =
+    controls.apps && typeof controls.apps === "object"
+      ? (controls.apps as Record<string, unknown>)
       : undefined;
-  const direct = root[APP_ID];
-  const entry = (
-    nested && typeof nested === "object"
-      ? nested
-      : direct && typeof direct === "object"
-      ? direct
-      : null
-  ) as Record<string, unknown> | null;
+  const appCfgCandidate = appsObj?.[APP_ID] || controls[APP_ID] || controls;
+  const entry =
+    appCfgCandidate && typeof appCfgCandidate === "object"
+      ? (appCfgCandidate as Record<string, unknown>)
+      : null;
 
   if (!entry) return null;
 
@@ -176,10 +186,16 @@ function parseControlsEntry(raw: unknown): RemoteAppControls | null {
       ? (entry.features as Record<string, unknown>)
       : {};
 
-  const bannedUsers = parseBannedUsers(entry.bannedUsers);
-  const userWarnings = parseUserWarnings(entry.userWarnings);
+  const bannedUsers = [
+    ...parseBannedUsers(entry.bans),
+    ...parseBannedUsers(entry.bannedUsers),
+  ];
+  const userWarnings = [
+    ...parseUserWarnings(entry.popups),
+    ...parseUserWarnings(entry.userWarnings),
+  ];
 
-  // Also include single directWarning / warningPopup object if Admin Panel uses it
+  // Also include single directWarning object if Admin Panel uses it
   if (entry.directWarning && typeof entry.directWarning === "object") {
     const extra = parseUserWarnings([entry.directWarning]);
     userWarnings.push(...extra);
@@ -312,7 +328,7 @@ export function findActiveBan(
       continue; // Timer expired; ignore
     }
 
-    const entryIds = [entry.id, entry.userId, entry.deviceId, entry.keyHash]
+    const entryIds = [entry.id, entry.userId, entry.targetId, entry.deviceId, entry.keyHash]
       .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
       .map((v) => v.trim().toLowerCase());
     const entryName = entry.name?.trim().toLowerCase() || "";
@@ -345,7 +361,7 @@ export function findUnreadWarning(
 
   for (const w of warnings) {
     if (!w.id || dismissedSet.has(w.id)) continue;
-    const targets = [w.userId, w.deviceId, w.keyHash]
+    const targets = [w.userId, w.targetId, w.deviceId, w.keyHash]
       .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
       .map((v) => v.trim().toLowerCase());
     if (

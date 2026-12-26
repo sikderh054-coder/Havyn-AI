@@ -246,12 +246,13 @@ export function DirectWarningModal({
   language: Language;
   onAcknowledge: (id: string) => void;
 }) {
+  const modalTitle = warning.title?.trim() || "Important Notice";
   return (
     <div
       className="fixed inset-0 z-[95] flex items-center justify-center p-4"
       role="alertdialog"
       aria-modal="true"
-      aria-label="Direct Message from Hasib Shikder"
+      aria-label={modalTitle}
     >
       <div className="absolute inset-0 bg-black/65 backdrop-blur-xl" />
       <div className="glass-panel-strong animate-panel-in relative z-10 w-full max-w-[440px] rounded-[28px] border border-amber-400/35 bg-[#121626]/90 p-6 sm:p-7 shadow-[0_30px_80px_-20px_rgba(245,158,11,0.3)]">
@@ -264,7 +265,7 @@ export function DirectWarningModal({
               {language === "bn" ? "জরুরি ব্যক্তিগত বার্তা" : "Direct Personal Alert"}
             </div>
             <h2 className="mt-0.5 text-lg font-semibold tracking-tight text-white">
-              Direct Message from Hasib Shikder
+              {modalTitle}
             </h2>
           </div>
         </div>

@@ -135,6 +135,7 @@ export default function App() {
   const abortRef = useRef<AbortController | null>(null);
   const revealTimerRef = useRef<number | null>(null);
   const activeRevealFinishRef = useRef<(() => void) | null>(null);
+  const lastHeartbeatAtRef = useRef<number>(0);
 
   // Modals
   const [brandOpen, setBrandOpen] = useState(false);
@@ -300,11 +301,10 @@ export default function App() {
       return;
     }
 
-    let lastSentAt = 0;
     const sendHeartbeat = (force = false) => {
       const now = Date.now();
-      if (!force && now - lastSentAt < 30000) return;
-      lastSentAt = now;
+      if (!force && now - lastHeartbeatAtRef.current < 30000) return;
+      lastHeartbeatAtRef.current = now;
       void registerUserToCommandCenter({
         name: effectiveIdentity.userName,
         id: effectiveIdentity.userId,
@@ -313,8 +313,8 @@ export default function App() {
       });
     };
 
-    // Immediate heartbeat on app launch once onboarding is complete
-    sendHeartbeat(true);
+    // Immediate heartbeat on app launch or right after onboarding/VIP Pass completion
+    sendHeartbeat(false);
 
     const heartbeatInterval = window.setInterval(() => {
       sendHeartbeat(true);
@@ -373,11 +373,8 @@ export default function App() {
       controls.minRequiredVersion && compareVersions(APP_VERSION, controls.minRequiredVersion) < 0
     );
 
-  const appLockMode: "disabled" | "maintenance" | null = !controls.appEnabled
-    ? "disabled"
-    : controls.maintenanceMode
-    ? "maintenance"
-    : null;
+  const appLockMode: "disabled" | "maintenance" | null =
+    !controls.appEnabled || controls.maintenanceMode ? "maintenance" : null;
 
   // Enforce dynamic feature flags immediately
   useEffect(() => {
@@ -481,6 +478,7 @@ export default function App() {
     setUserIdentity(identity);
 
     if (shouldRegister) {
+      lastHeartbeatAtRef.current = Date.now();
       void registerUserToCommandCenter({
         name: cleanName,
         id: userId,
