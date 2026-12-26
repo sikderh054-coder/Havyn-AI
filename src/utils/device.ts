@@ -1,3 +1,5 @@
+import { Capacitor } from "@capacitor/core";
+import { Device } from "@capacitor/device";
 import { UserIdentity } from "../types/havyn";
 import { REGISTRY_ENDPOINT_URL } from "../types/havyn";
 
@@ -12,7 +14,7 @@ const IDENTITY_KEYS = {
   dailyCountPrefix: "havyn_daily_msg_count_",
 } as const;
 
-// Deterministic FNV-1a 32-bit hash folded into a 4-character uppercase hex code
+// Deterministic FNV-1a 32-bit hash folded into a 4-character uppercase hex code (desktop web fallback)
 function hashToHex4(input: string): string {
   let hash = 0x811c9dc5;
   for (let i = 0; i < input.length; i++) {
@@ -25,11 +27,27 @@ function hashToHex4(input: string): string {
   return folded.toString(16).toUpperCase().padStart(4, "0");
 }
 
-/**
- * Computes a persistent hardware-derived Device Fingerprint (DEV-XXXX)
- * from immutable device properties so reinstalling cannot bypass bans.
- */
-export function computeDeviceFingerprint(): string {
+// Deterministic 8-character uppercase hex hash using SHA-256 (with FNV-1a 32-bit fallback)
+async function hashToHex8(input: string): Promise<string> {
+  try {
+    if (typeof crypto !== "undefined" && crypto.subtle) {
+      const data = new TextEncoder().encode(input);
+      const digest = await crypto.subtle.digest("SHA-256", data);
+      const bytes = new Uint8Array(digest);
+      return Array.from(bytes.slice(0, 4), (b) => b.toString(16).toUpperCase().padStart(2, "0")).join("");
+    }
+  } catch {
+    // Fall back to deterministic FNV-1a 32-bit hex below
+  }
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).toUpperCase().padStart(8, "0");
+}
+
+function computeWebViewFingerprint(): string {
   try {
     const ua = typeof navigator !== "undefined" ? navigator.userAgent || "unknown-ua" : "ssr-ua";
     const screenDim =
@@ -48,6 +66,28 @@ export function computeDeviceFingerprint(): string {
   }
 }
 
+/**
+ * Resolves a permanent native Android/iOS hardware Device ID (DEV-XXXXXXXX)
+ * using @capacitor/device so uninstalling/reinstalling cannot bypass bans and
+ * identical phone models never collide. Falls back to the deterministic WebView
+ * fingerprint only when running in a standard desktop web browser.
+ */
+export async function computeDeviceFingerprint(): Promise<string> {
+  try {
+    if (Capacitor.isNativePlatform()) {
+      const info = await Device.getId();
+      const nativeId = typeof info?.identifier === "string" ? info.identifier.trim() : "";
+      if (nativeId) {
+        const hex8 = await hashToHex8(`havyn-native:${nativeId}`);
+        return `DEV-${hex8}`;
+      }
+    }
+  } catch {
+    // Fall back to deterministic WebView fingerprint below
+  }
+  return computeWebViewFingerprint();
+}
+
 export function generateUserId(): string {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const bytes = crypto.getRandomValues(new Uint8Array(4));
@@ -56,9 +96,26 @@ export function generateUserId(): string {
 }
 
 export function loadOrCreateDeviceId(): string {
-  const computed = computeDeviceFingerprint();
   try {
-    // Always keep the deterministic hardware fingerprint authoritative
+    const cached = localStorage.getItem(IDENTITY_KEYS.deviceId);
+    if (cached && /^DEV-[0-9A-F]{8}$/.test(cached)) {
+      return cached;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  const computed = computeWebViewFingerprint();
+  try {
+    localStorage.setItem(IDENTITY_KEYS.deviceId, computed);
+  } catch {
+    // Ignore storage errors
+  }
+  return computed;
+}
+
+export async function resolveAndPersistDeviceId(): Promise<string> {
+  const computed = await computeDeviceFingerprint();
+  try {
     localStorage.setItem(IDENTITY_KEYS.deviceId, computed);
   } catch {
     // Ignore storage errors

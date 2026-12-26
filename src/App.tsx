@@ -50,6 +50,7 @@ import {
   loadOrCreateDeviceId,
   loadUserIdentity,
   registerUserToCommandCenter,
+  resolveAndPersistDeviceId,
   saveDismissedBanner,
   saveUserIdentity,
 } from "./utils/device";
@@ -91,7 +92,7 @@ export default function App() {
   const [booting, setBooting] = useState(true);
   const [apiKey, setApiKey] = useState<string | null>(null);
   const [vipPass, setVipPass] = useState<VipPassData | null>(null);
-  const [deviceId] = useState<string>(() => loadOrCreateDeviceId());
+  const [deviceId, setDeviceId] = useState<string>(() => loadOrCreateDeviceId());
   const [userIdentity, setUserIdentity] = useState<UserIdentity | null>(() => loadUserIdentity());
   const [showVipModal, setShowVipModal] = useState(false);
 
@@ -172,32 +173,42 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [cooldownSeconds]);
 
-  // Initial encrypted boot load (Key + Vault + VIP flag + Identity)
+  // Initial encrypted boot load (Key + Vault + VIP flag + Native Device ID + Identity)
   useEffect(() => {
     let active = true;
     (async () => {
-      const [storedKey, storedVault] = await Promise.all([
+      const [storedKey, storedVault, resolvedDeviceId] = await Promise.all([
         loadEncryptedApiKey(),
         loadEncryptedVault(),
+        resolveAndPersistDeviceId(),
       ]);
       const storedPass = loadVipPass();
       const storedIdentity = loadUserIdentity();
       if (!active) return;
+      setDeviceId(resolvedDeviceId);
       setApiKey(storedKey);
       setVault(storedVault);
-      setVipPass(storedPass);
+
+      const syncedPass =
+        storedPass && storedPass.deviceId !== resolvedDeviceId
+          ? { ...storedPass, deviceId: resolvedDeviceId }
+          : storedPass;
+      if (syncedPass && syncedPass !== storedPass) {
+        saveVipPass(syncedPass);
+      }
+      setVipPass(syncedPass);
 
       if (storedIdentity && (storedIdentity.userId || storedIdentity.userName)) {
-        setUserIdentity({ ...storedIdentity, deviceId });
-      } else if (storedPass) {
+        setUserIdentity({ ...storedIdentity, deviceId: resolvedDeviceId });
+      } else if (syncedPass) {
         setUserIdentity({
-          userName: storedPass.userName || "",
-          userId: storedPass.memberId,
-          deviceId,
+          userName: syncedPass.userName || "",
+          userId: syncedPass.memberId,
+          deviceId: resolvedDeviceId,
         });
       }
 
-      if (storedKey && storedPass && (!storedPass.seen || !storedPass.registered)) {
+      if (storedKey && syncedPass && (!syncedPass.seen || !syncedPass.registered)) {
         setShowVipModal(true);
       }
       setBooting(false);
@@ -205,7 +216,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [deviceId]);
+  }, []);
 
   // Real-time Remote Command Center sync (on startup, on focus/visibility, and every 30s)
   useEffect(() => {
