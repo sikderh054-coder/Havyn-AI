@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Capacitor } from "@capacitor/core";
+import { StatusBar, Style } from "@capacitor/status-bar";
 import {
   Archive,
   BookOpen,
@@ -172,6 +174,14 @@ export default function App() {
     }, 1000);
     return () => window.clearTimeout(timer);
   }, [cooldownSeconds]);
+
+  // Configure native Android/iOS status bar so it never overlaps the header
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    StatusBar.setOverlaysWebView({ overlay: false }).catch(() => {});
+    StatusBar.setBackgroundColor({ color: "#090A0F" }).catch(() => {});
+    StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
+  }, []);
 
   // Initial encrypted boot load (Key + Vault + VIP flag + Native Device ID + Identity)
   useEffect(() => {
@@ -882,8 +892,8 @@ export default function App() {
     <div className="relative flex h-[100dvh] flex-col overflow-hidden">
       <AmbientBackdrop />
 
-      {/* Top Glass Header (Compact <= 54px, single-line) */}
-      <header className="shrink-0 z-30 px-3 sm:px-6 pt-2.5 pb-1.5">
+      {/* Top Glass Header (Compact <= 54px, single-line, safe-area aware) */}
+      <header className="shrink-0 z-30 px-3 sm:px-6 pt-safe-header pb-1.5">
         <div className="glass-panel mx-auto flex h-[52px] w-full max-w-6xl items-center justify-between gap-3 rounded-2xl px-2.5 sm:px-3.5">
           {/* Frosted-Glass 'H' Havyn Logo Button opening Brand Modal */}
           <button

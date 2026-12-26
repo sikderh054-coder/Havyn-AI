@@ -77,7 +77,7 @@ export function ActivationScreen({
   return (
     <div className="relative flex min-h-[100dvh] w-full flex-col items-center justify-center px-4 py-10 sm:px-6">
       {/* Minimal top utility bar */}
-      <div className="fixed inset-x-0 top-0 z-20 flex items-center justify-between px-4 py-4 sm:px-8">
+      <div className="fixed inset-x-0 top-0 z-20 flex items-center justify-between px-4 pt-safe-header pb-4 sm:px-8">
         <button
           type="button"
           onClick={onOpenBrandModal}

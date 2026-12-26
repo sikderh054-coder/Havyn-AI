@@ -272,7 +272,11 @@
   background: rgba(148, 163, 184, 0.45);
 }
 
-/* Safe area bottom padding for floating dock on mobile */
+/* Safe area padding for Android status bar & floating dock on mobile */
+.pt-safe-header {
+  padding-top: max(0.625rem, env(safe-area-inset-top, 28px));
+}
+
 .pb-safe {
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }
