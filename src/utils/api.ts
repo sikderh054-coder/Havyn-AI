@@ -3,20 +3,30 @@ import { Attachment, ChatMessage, Citation, Language, Persona, RouteTier } from 
 const REQUEST_TIMEOUT_MS = 30000;
 
 export async function validateApiKey(apiKey: string): Promise<{ valid: boolean; message?: string }> {
+  const trimmedKey = apiKey.trim();
+  if (!trimmedKey) {
+    return { valid: false, message: "Please paste a valid access key." };
+  }
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
     return { valid: false, message: "You appear to be offline. Please reconnect to the internet and try again." };
   }
   try {
-    const res = await fetch("/api/validate-key", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-havyn-key": apiKey.trim(),
-      },
-    });
-    const data = (await res.json().catch(() => ({}))) as { valid?: boolean; message?: string };
-    if (res.ok && data.valid) return { valid: true };
-    return { valid: false, message: data.message };
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(trimmedKey)}`,
+      { method: "GET" }
+    );
+    if (res.ok) {
+      return { valid: true };
+    }
+    const errBody = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+    let msg =
+      typeof errBody?.error?.message === "string" && errBody.error.message.trim()
+        ? errBody.error.message.trim()
+        : "Your access key could not be verified. Please check that you copied the full key.";
+    if (trimmedKey.length >= 10) {
+      msg = msg.split(trimmedKey).join("[redacted]");
+    }
+    return { valid: false, message: msg };
   } catch {
     return { valid: false, message: "Network connection failed. Please check your internet and try again." };
   }

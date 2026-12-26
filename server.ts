@@ -399,35 +399,31 @@ app.post("/api/validate-key", async (req, res) => {
   }
 
   try {
-    const ai = createClient(apiKey);
-    await ai.models.list({ config: { pageSize: 1 } });
-    res.json({ valid: true });
-    return;
-  } catch (err) {
-    const info = classifyError(err);
-    if (info.kind === "auth") {
-      res.status(401).json({ valid: false, message: info.message });
-      return;
-    }
-    try {
-      const ai = createClient(apiKey);
-      await ai.models.generateContent({
-        model: "gemini-3.1-flash-lite-preview",
-        contents: "Respond with OK.",
-      });
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,
+      { method: "GET" }
+    );
+    if (response.ok) {
       res.json({ valid: true });
       return;
-    } catch (err2) {
-      const info2 = classifyError(err2);
-      if (info2.kind === "rate_limit") {
-        res.json({ valid: true });
-        return;
-      }
-      res.status(info2.kind === "auth" ? 401 : 400).json({
-        valid: false,
-        message: info2.kind === "auth" ? info2.message : extractReadableErrorMessage(err2, apiKey),
-      });
     }
+    const errBody = (await response.json().catch(() => ({}))) as { error?: { message?: string } };
+    let message =
+      typeof errBody?.error?.message === "string" && errBody.error.message.trim()
+        ? errBody.error.message.trim()
+        : "Your access key could not be verified. Please check or update your key in Settings.";
+    if (apiKey.length >= 10) {
+      message = message.split(apiKey).join("[redacted]");
+    }
+    res.status(response.status === 401 || response.status === 403 ? 401 : 400).json({
+      valid: false,
+      message,
+    });
+  } catch (err) {
+    res.status(502).json({
+      valid: false,
+      message: extractReadableErrorMessage(err, apiKey),
+    });
   }
 });
 
@@ -524,7 +520,7 @@ app.post("/api/chat", async (req, res) => {
     try {
       const response = await withTimeout(
         ai.models.generateContent({
-          model: "gemini-3.1-flash-lite-preview",
+          model: "gemini-2.5-flash",
           contents: contents as unknown as Parameters<typeof ai.models.generateContent>[0]["contents"],
           config: {
             systemInstruction,
