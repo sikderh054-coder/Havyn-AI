@@ -8,7 +8,8 @@ export const APP_ID = "havyn-ai" as const;
 export const APP_VERSION = "1.0.0" as const;
 export const REMOTE_CONTROLS_BASE_URL =
   "https://raw.githubusercontent.com/sikderh054-coder/Havyn-Store/main/public/app-controls.json" as const;
-export const REGISTRY_ENDPOINT_URL = "https://ntfy.sh/havyn-ai-registry-hasib" as const;
+export const FIREBASE_RTDB_BASE_URL =
+  "https://havyn-db-default-rtdb.firebaseio.com" as const;
 
 export interface Attachment {
   id: string;

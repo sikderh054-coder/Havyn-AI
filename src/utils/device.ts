@@ -1,7 +1,6 @@
 import { Capacitor } from "@capacitor/core";
 import { Device } from "@capacitor/device";
-import { UserIdentity } from "../types/havyn";
-import { REGISTRY_ENDPOINT_URL } from "../types/havyn";
+import { APP_ID, FIREBASE_RTDB_BASE_URL, UserIdentity } from "../types/havyn";
 
 const IDENTITY_KEYS = {
   userName: "havyn_user_name",
@@ -203,13 +202,19 @@ export async function registerUserToCommandCenter(payload: {
     const cleanId = payload.id.trim();
     const cleanName = payload.name.trim();
     const cleanDeviceId = payload.deviceId.trim();
+    if (!cleanId) return;
+
     const keyHash = payload.apiKey?.trim() ? await hashApiKey(payload.apiKey) : "";
     const maskedKey = maskApiKey(payload.apiKey);
-    await fetch(REGISTRY_ENDPOINT_URL, {
-      method: "POST",
+    const url = `${FIREBASE_RTDB_BASE_URL}/users/${APP_ID}/${encodeURIComponent(cleanId)}.json`;
+
+    await fetch(url, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+      },
       body: JSON.stringify({
-        type: "HAVYN_USER_REGISTER",
-        appId: "havyn-ai",
+        appId: APP_ID,
         userId: cleanId,
         id: cleanId,
         deviceId: cleanDeviceId,
@@ -242,63 +247,88 @@ export async function lookupReturningUser(params: {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 6000);
   try {
-    const targetKeyHash = params.apiKey.trim() ? await hashApiKey(params.apiKey) : "";
+    const targetKeyHash = params.apiKey.trim()
+      ? (await hashApiKey(params.apiKey)).trim().toUpperCase()
+      : "";
     const targetDeviceId = params.deviceId.trim().toUpperCase();
 
-    const res = await fetch(`${REGISTRY_ENDPOINT_URL}/json?poll=1&since=all`, {
+    const url = `${FIREBASE_RTDB_BASE_URL}/users/${APP_ID}.json`;
+    const res = await fetch(url, {
       method: "GET",
       cache: "no-store",
       signal: controller.signal,
     });
     if (!res.ok) return null;
 
-    const rawText = await res.text();
-    const lines = rawText.split(/\r?\n/).filter((l) => l.trim().length > 0);
+    const data = (await res.json()) as Record<string, unknown> | null;
+    if (!data || typeof data !== "object") return null;
 
-    // Search newest entries first so the latest name/ID registration wins
-    for (let i = lines.length - 1; i >= 0; i--) {
-      try {
-        const envelope = JSON.parse(lines[i]) as { event?: string; message?: unknown };
-        if (envelope?.event !== "message") continue;
-        const rawMsg = envelope.message;
-        if (!rawMsg) continue;
-        const entry = (typeof rawMsg === "string" ? JSON.parse(rawMsg) : rawMsg) as {
-          name?: string;
-          userName?: string;
-          id?: string;
-          userId?: string;
-          deviceId?: string;
-          keyHash?: string;
+    let bestMatch: {
+      name: string;
+      id: string;
+      deviceId?: string;
+      timestamp: number;
+      keyMatched: boolean;
+    } | null = null;
+
+    for (const [recordKey, rawEntry] of Object.entries(data)) {
+      if (!rawEntry || typeof rawEntry !== "object") continue;
+      const entry = rawEntry as {
+        name?: unknown;
+        userName?: unknown;
+        id?: unknown;
+        userId?: unknown;
+        deviceId?: unknown;
+        keyHash?: unknown;
+        timestamp?: unknown;
+      };
+
+      const name =
+        typeof entry.userName === "string" && entry.userName.trim()
+          ? entry.userName.trim()
+          : typeof entry.name === "string"
+          ? entry.name.trim()
+          : "";
+      const id =
+        typeof entry.userId === "string" && entry.userId.trim()
+          ? entry.userId.trim()
+          : typeof entry.id === "string" && entry.id.trim()
+          ? entry.id.trim()
+          : recordKey.trim();
+
+      const entryDevice =
+        typeof entry.deviceId === "string" ? entry.deviceId.trim().toUpperCase() : "";
+      const entryKeyHash =
+        typeof entry.keyHash === "string" ? entry.keyHash.trim().toUpperCase() : "";
+
+      if (!name || !id) continue;
+
+      const keyMatched = Boolean(targetKeyHash && entryKeyHash && entryKeyHash === targetKeyHash);
+      const deviceMatched = Boolean(
+        targetDeviceId && entryDevice && entryDevice === targetDeviceId
+      );
+
+      if (!keyMatched && !deviceMatched) continue;
+
+      const ts = typeof entry.timestamp === "number" && Number.isFinite(entry.timestamp) ? entry.timestamp : 0;
+      if (
+        !bestMatch ||
+        (keyMatched && !bestMatch.keyMatched) ||
+        (keyMatched === bestMatch.keyMatched && ts >= bestMatch.timestamp)
+      ) {
+        bestMatch = {
+          name,
+          id,
+          deviceId: entryDevice || undefined,
+          timestamp: ts,
+          keyMatched,
         };
-        if (!entry || typeof entry !== "object") continue;
-        const name =
-          typeof entry.userName === "string" && entry.userName.trim()
-            ? entry.userName.trim()
-            : typeof entry.name === "string"
-            ? entry.name.trim()
-            : "";
-        const id =
-          typeof entry.userId === "string" && entry.userId.trim()
-            ? entry.userId.trim()
-            : typeof entry.id === "string"
-            ? entry.id.trim()
-            : "";
-        const entryDevice = typeof entry.deviceId === "string" ? entry.deviceId.trim().toUpperCase() : "";
-        const entryKeyHash = typeof entry.keyHash === "string" ? entry.keyHash.trim().toUpperCase() : "";
-
-        if (!name || !id) continue;
-
-        const keyMatched = Boolean(targetKeyHash && entryKeyHash && entryKeyHash === targetKeyHash);
-        const deviceMatched = Boolean(targetDeviceId && entryDevice && entryDevice === targetDeviceId);
-
-        if (keyMatched || deviceMatched) {
-          return { name, id, deviceId: entryDevice || undefined };
-        }
-      } catch {
-        // Skip non-JSON ntfy lines
       }
     }
-    return null;
+
+    return bestMatch
+      ? { name: bestMatch.name, id: bestMatch.id, deviceId: bestMatch.deviceId }
+      : null;
   } catch {
     return null;
   } finally {

@@ -334,7 +334,7 @@ export default function App() {
     [deviceId, userIdentity, vipPass]
   );
 
-  // Always-on user heartbeat to ntfy.sh (on launch, on resume/focus, and every 10 minutes)
+  // Always-on user heartbeat to Firebase Realtime Database (on launch, on resume/focus, and every 10 minutes)
   useEffect(() => {
     if (!apiKey || !vipPass?.registered || !effectiveIdentity.userId || !effectiveIdentity.userName) {
       return;
