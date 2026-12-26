@@ -283,8 +283,11 @@ export default function App() {
     };
   }, [apiKey]);
 
-  // Real-time Remote Command Center sync (on launch, on resume/focus, and every 10s)
+  // Instant Remote Command Center sync (on launch, on resume/focus, and every 3s)
+  const syncInFlightRef = useRef(false);
   const syncControlsNow = useCallback(async (showSpinner = false) => {
+    if (syncInFlightRef.current && !showSpinner) return;
+    syncInFlightRef.current = true;
     if (showSpinner) setRetryingControls(true);
     try {
       const next = await fetchRemoteAppControls();
@@ -294,6 +297,7 @@ export default function App() {
         setDailyUsed(getDailyMessageCount());
       }
     } finally {
+      syncInFlightRef.current = false;
       if (showSpinner) setRetryingControls(false);
     }
   }, []);
@@ -303,7 +307,7 @@ export default function App() {
 
     const intervalId = window.setInterval(() => {
       void syncControlsNow(false);
-    }, 10000);
+    }, 3000);
 
     const handleFocus = () => {
       void syncControlsNow(false);

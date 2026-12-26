@@ -2,6 +2,7 @@ import {
   APP_ID,
   BRAND,
   BannedUserEntry,
+  FIREBASE_RTDB_BASE_URL,
   REMOTE_CONTROLS_BASE_URL,
   RemoteAppControls,
   UserIdentity,
@@ -262,24 +263,44 @@ function parseControlsEntry(raw: unknown): RemoteAppControls | null {
 }
 
 /**
- * Fetches live owner controls from GitHub raw JSON with zero-cache ?cb= busting.
- * Fails open safely (returns null) if offline, 404, or invalid JSON.
+ * Fetches live owner controls directly from Firebase Realtime Database
+ * with cache: "no-store" for instant zero-cache execution.
+ * Falls back to GitHub app-controls.json only if Firebase returns null or is unreachable.
  */
 export async function fetchRemoteAppControls(): Promise<RemoteAppControls | null> {
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
     return null;
   }
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 8000);
+  const timer = window.setTimeout(() => controller.abort(), 5000);
   try {
-    const url = `${REMOTE_CONTROLS_BASE_URL}?t=${Date.now()}`;
-    const res = await fetch(url, {
+    try {
+      const fbUrl = `${FIREBASE_RTDB_BASE_URL}/controls/${APP_ID}.json`;
+      const fbRes = await fetch(fbUrl, {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (fbRes.ok) {
+        const fbData: unknown = await fbRes.json();
+        if (fbData !== null && fbData !== undefined) {
+          const parsedFb = parseControlsEntry(fbData);
+          if (parsedFb) return parsedFb;
+        }
+      }
+    } catch (err) {
+      if (controller.signal.aborted) return null;
+      // Fall back to app-controls.json if Firebase request fails
+      void err;
+    }
+
+    const fallbackUrl = `${REMOTE_CONTROLS_BASE_URL}?t=${Date.now()}`;
+    const ghRes = await fetch(fallbackUrl, {
       cache: "no-store",
       signal: controller.signal,
     });
-    if (!res.ok) return null;
-    const data = await res.json();
-    return parseControlsEntry(data);
+    if (!ghRes.ok) return null;
+    const ghData: unknown = await ghRes.json();
+    return parseControlsEntry(ghData);
   } catch {
     return null;
   } finally {

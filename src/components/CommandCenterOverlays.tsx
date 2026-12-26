@@ -101,8 +101,8 @@ export function AppLockOverlay({
         )}
         <p className="mt-4 text-[11px] text-slate-400">
           {language === "bn"
-            ? "স্বয়ংক্রিয়ভাবে ১০ সেকেন্ড পরপর স্ট্যাটাস চেক করা হচ্ছে..."
-            : "Checking live status automatically every 10 seconds..."}
+            ? "স্বয়ংক্রিয়ভাবে ৩ সেকেন্ড পরপর স্ট্যাটাস চেক করা হচ্ছে..."
+            : "Checking live status automatically every 3 seconds..."}
         </p>
       </div>
     </div>
