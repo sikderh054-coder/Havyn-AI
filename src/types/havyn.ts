@@ -65,9 +65,12 @@ export interface UserIdentity {
 
 export interface BannedUserEntry {
   id?: string;
+  userId?: string;
   deviceId?: string;
+  keyHash?: string;
   name?: string;
   reason?: string;
+  permanent?: boolean;
   expiresAt?: number | string | null;
 }
 
@@ -75,6 +78,7 @@ export interface UserWarningEntry {
   id: string;
   userId?: string;
   deviceId?: string;
+  keyHash?: string;
   message: string;
   timestamp?: string | number;
 }
@@ -95,6 +99,7 @@ export interface RemoteAppControls {
   appEnabled: boolean;
   maintenanceMode: boolean;
   lockMessage?: string;
+  maintenanceMessage?: string;
   minRequiredVersion?: string;
   forceUpdate: boolean;
   updateNotes?: string;

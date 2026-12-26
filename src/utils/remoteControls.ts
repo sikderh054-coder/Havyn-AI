@@ -26,6 +26,133 @@ export const DEFAULT_REMOTE_CONTROLS: RemoteAppControls = {
   dailyMessageLimit: 0,
 };
 
+function normalizeBannedEntry(raw: unknown, fallbackKey?: string): BannedUserEntry | null {
+  if (raw === true && fallbackKey) {
+    return {
+      id: fallbackKey.trim(),
+      deviceId: fallbackKey.trim(),
+      keyHash: fallbackKey.trim(),
+      permanent: true,
+    };
+  }
+  if (!raw || typeof raw !== "object") return null;
+  const u = raw as Record<string, unknown>;
+  const keyStr = fallbackKey?.trim();
+  const id = typeof u.id === "string" ? u.id.trim() : typeof u.userId === "string" ? u.userId.trim() : keyStr;
+  const userId = typeof u.userId === "string" ? u.userId.trim() : undefined;
+  const deviceId = typeof u.deviceId === "string" ? u.deviceId.trim() : undefined;
+  const keyHash = typeof u.keyHash === "string" ? u.keyHash.trim() : undefined;
+  const name = typeof u.name === "string" ? u.name.trim() : typeof u.userName === "string" ? u.userName.trim() : undefined;
+  const reason = typeof u.reason === "string" ? u.reason.trim() : undefined;
+  const permanent = u.permanent === true;
+  const expiresAt =
+    typeof u.expiresAt === "number" || typeof u.expiresAt === "string" ? u.expiresAt : null;
+
+  if (!id && !userId && !deviceId && !keyHash && !name) return null;
+
+  return {
+    id,
+    userId,
+    deviceId,
+    keyHash,
+    name,
+    reason,
+    permanent,
+    expiresAt,
+  };
+}
+
+function parseBannedUsers(rawBanned: unknown): BannedUserEntry[] {
+  const result: BannedUserEntry[] = [];
+  if (Array.isArray(rawBanned)) {
+    for (const item of rawBanned) {
+      if (typeof item === "string" && item.trim()) {
+        const val = item.trim();
+        result.push({ id: val, deviceId: val, keyHash: val, permanent: true });
+      } else {
+        const parsed = normalizeBannedEntry(item);
+        if (parsed) result.push(parsed);
+      }
+    }
+  } else if (rawBanned && typeof rawBanned === "object") {
+    for (const [key, val] of Object.entries(rawBanned as Record<string, unknown>)) {
+      if (val === false || val === null || val === undefined) continue;
+      const parsed = normalizeBannedEntry(val, key);
+      if (parsed) result.push(parsed);
+    }
+  }
+  return result;
+}
+
+function parseUserWarnings(rawWarnings: unknown): UserWarningEntry[] {
+  const result: UserWarningEntry[] = [];
+  const pushItem = (w: unknown, fallbackId?: string) => {
+    if (!w || typeof w !== "object") return;
+    const obj = w as Record<string, unknown>;
+    const msg =
+      typeof obj.message === "string"
+        ? obj.message.trim()
+        : typeof obj.text === "string"
+        ? obj.text.trim()
+        : "";
+    if (!msg) return;
+    const id =
+      typeof obj.id === "string" && obj.id.trim()
+        ? obj.id.trim()
+        : fallbackId?.trim() || `warn_${msg.slice(0, 16)}`;
+    result.push({
+      id,
+      userId:
+        typeof obj.userId === "string"
+          ? obj.userId.trim()
+          : typeof obj.targetId === "string"
+          ? obj.targetId.trim()
+          : fallbackId?.trim(),
+      deviceId: typeof obj.deviceId === "string" ? obj.deviceId.trim() : undefined,
+      keyHash: typeof obj.keyHash === "string" ? obj.keyHash.trim() : undefined,
+      message: msg,
+      timestamp:
+        typeof obj.timestamp === "string" || typeof obj.timestamp === "number"
+          ? obj.timestamp
+          : undefined,
+    });
+  };
+
+  if (Array.isArray(rawWarnings)) {
+    for (const item of rawWarnings) pushItem(item);
+  } else if (rawWarnings && typeof rawWarnings === "object") {
+    for (const [key, val] of Object.entries(rawWarnings as Record<string, unknown>)) {
+      pushItem(val, key);
+    }
+  }
+  return result;
+}
+
+function parseNoticeBanner(entry: Record<string, unknown>): string {
+  const candidates = [entry.noticeBanner, entry.banner];
+  for (const cand of candidates) {
+    if (typeof cand === "string" && cand.trim()) {
+      return cand.trim();
+    }
+    if (cand && typeof cand === "object") {
+      const obj = cand as Record<string, unknown>;
+      if (obj.enabled === true) {
+        const text =
+          typeof obj.text === "string"
+            ? obj.text.trim()
+            : typeof obj.message === "string"
+            ? obj.message.trim()
+            : "";
+        if (text) return text;
+      }
+      if (obj.enabled === false) {
+        return "";
+      }
+    }
+  }
+  return "";
+}
+
 function parseControlsEntry(raw: unknown): RemoteAppControls | null {
   if (!raw || typeof raw !== "object") return null;
   const root = raw as Record<string, unknown>;
@@ -34,52 +161,29 @@ function parseControlsEntry(raw: unknown): RemoteAppControls | null {
       ? (root.controls as Record<string, unknown>)[APP_ID]
       : undefined;
   const direct = root[APP_ID];
-  const entry = (direct && typeof direct === "object" ? direct : nested) as
-    | Record<string, unknown>
-    | undefined;
+  const entry = (
+    nested && typeof nested === "object"
+      ? nested
+      : direct && typeof direct === "object"
+      ? direct
+      : null
+  ) as Record<string, unknown> | null;
 
-  if (!entry || typeof entry !== "object") return null;
+  if (!entry) return null;
 
   const featuresObj =
     entry.features && typeof entry.features === "object"
       ? (entry.features as Record<string, unknown>)
       : {};
 
-  const bannedUsers = Array.isArray(entry.bannedUsers)
-    ? entry.bannedUsers
-        .filter((u): u is Record<string, unknown> => Boolean(u) && typeof u === "object")
-        .map((u): BannedUserEntry => ({
-          id: typeof u.id === "string" ? u.id.trim() : undefined,
-          deviceId: typeof u.deviceId === "string" ? u.deviceId.trim() : undefined,
-          name: typeof u.name === "string" ? u.name.trim() : undefined,
-          reason: typeof u.reason === "string" ? u.reason.trim() : undefined,
-          expiresAt:
-            typeof u.expiresAt === "number" || typeof u.expiresAt === "string"
-              ? u.expiresAt
-              : null,
-        }))
-    : [];
+  const bannedUsers = parseBannedUsers(entry.bannedUsers);
+  const userWarnings = parseUserWarnings(entry.userWarnings);
 
-  const userWarnings = Array.isArray(entry.userWarnings)
-    ? entry.userWarnings
-        .filter(
-          (w): w is Record<string, unknown> =>
-            Boolean(w) &&
-            typeof w === "object" &&
-            typeof w.id === "string" &&
-            typeof w.message === "string"
-        )
-        .map((w): UserWarningEntry => ({
-          id: (w.id as string).trim(),
-          userId: typeof w.userId === "string" ? w.userId.trim() : undefined,
-          deviceId: typeof w.deviceId === "string" ? w.deviceId.trim() : undefined,
-          message: (w.message as string).trim(),
-          timestamp:
-            typeof w.timestamp === "string" || typeof w.timestamp === "number"
-              ? w.timestamp
-              : undefined,
-        }))
-    : [];
+  // Also include single directWarning / warningPopup object if Admin Panel uses it
+  if (entry.directWarning && typeof entry.directWarning === "object") {
+    const extra = parseUserWarnings([entry.directWarning]);
+    userWarnings.push(...extra);
+  }
 
   const popupObj =
     entry.urgentPopup && typeof entry.urgentPopup === "object"
@@ -88,6 +192,7 @@ function parseControlsEntry(raw: unknown): RemoteAppControls | null {
 
   const urgentPopup =
     popupObj &&
+    popupObj.enabled !== false &&
     typeof popupObj.id === "string" &&
     popupObj.id.trim() &&
     typeof popupObj.message === "string" &&
@@ -105,10 +210,18 @@ function parseControlsEntry(raw: unknown): RemoteAppControls | null {
   const rawLimit = Number(entry.dailyMessageLimit);
   const dailyMessageLimit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : 0;
 
+  const maintenanceMessage =
+    typeof entry.maintenanceMessage === "string" && entry.maintenanceMessage.trim()
+      ? entry.maintenanceMessage.trim()
+      : typeof entry.lockMessage === "string" && entry.lockMessage.trim()
+      ? entry.lockMessage.trim()
+      : undefined;
+
   return {
     appEnabled: entry.appEnabled !== false,
     maintenanceMode: entry.maintenanceMode === true,
-    lockMessage: typeof entry.lockMessage === "string" ? entry.lockMessage.trim() : undefined,
+    lockMessage: maintenanceMessage,
+    maintenanceMessage,
     minRequiredVersion:
       typeof entry.minRequiredVersion === "string" ? entry.minRequiredVersion.trim() : undefined,
     forceUpdate: entry.forceUpdate === true,
@@ -124,7 +237,7 @@ function parseControlsEntry(raw: unknown): RemoteAppControls | null {
       voiceMode: featuresObj.voiceMode !== false,
       studyLab: featuresObj.studyLab !== false,
     },
-    noticeBanner: typeof entry.noticeBanner === "string" ? entry.noticeBanner.trim() : "",
+    noticeBanner: parseNoticeBanner(entry),
     urgentPopup,
     remoteSystemNote:
       typeof entry.remoteSystemNote === "string" ? entry.remoteSystemNote.trim() : "",
@@ -133,7 +246,7 @@ function parseControlsEntry(raw: unknown): RemoteAppControls | null {
 }
 
 /**
- * Fetches live owner controls from GitHub raw JSON with cache-busting timestamp.
+ * Fetches live owner controls from GitHub raw JSON with zero-cache ?cb= busting.
  * Fails open safely (returns null) if offline, 404, or invalid JSON.
  */
 export async function fetchRemoteAppControls(): Promise<RemoteAppControls | null> {
@@ -143,7 +256,7 @@ export async function fetchRemoteAppControls(): Promise<RemoteAppControls | null
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 8000);
   try {
-    const url = `${REMOTE_CONTROLS_BASE_URL}?t=${Date.now()}`;
+    const url = `${REMOTE_CONTROLS_BASE_URL}?cb=${Date.now()}`;
     const res = await fetch(url, {
       cache: "no-store",
       signal: controller.signal,
@@ -162,7 +275,6 @@ export function parseExpiryMs(expiresAt?: number | string | null): number | null
   if (expiresAt === null || expiresAt === undefined || expiresAt === "") return null;
   if (typeof expiresAt === "number") {
     if (!Number.isFinite(expiresAt) || expiresAt <= 0) return null;
-    // Handle unix seconds vs milliseconds cleanly
     return expiresAt < 1e12 ? expiresAt * 1000 : expiresAt;
   }
   const trimmed = expiresAt.trim();
@@ -183,29 +295,34 @@ export interface ActiveBanMatch {
 export function findActiveBan(
   bannedUsers: BannedUserEntry[],
   identity: UserIdentity | null,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  currentKeyHash?: string
 ): ActiveBanMatch | null {
   if (!Array.isArray(bannedUsers) || bannedUsers.length === 0 || !identity) return null;
 
   const uid = identity.userId.trim().toLowerCase();
   const did = identity.deviceId.trim().toLowerCase();
   const uname = identity.userName.trim().toLowerCase();
+  const khash = currentKeyHash?.trim().toLowerCase() || "";
 
   for (const entry of bannedUsers) {
-    const expiryMs = parseExpiryMs(entry.expiresAt);
-    if (expiryMs !== null && nowMs >= expiryMs) {
+    const isPermanent = entry.permanent === true;
+    const expiryMs = isPermanent ? null : parseExpiryMs(entry.expiresAt);
+    if (!isPermanent && expiryMs !== null && nowMs >= expiryMs) {
       continue; // Timer expired; ignore
     }
 
-    const entryId = entry.id?.trim().toLowerCase() || "";
-    const entryDevice = entry.deviceId?.trim().toLowerCase() || "";
+    const entryIds = [entry.id, entry.userId, entry.deviceId, entry.keyHash]
+      .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+      .map((v) => v.trim().toLowerCase());
     const entryName = entry.name?.trim().toLowerCase() || "";
 
-    const matchById = Boolean(uid && (entryId === uid || entryDevice === uid));
-    const matchByDevice = Boolean(did && (entryDevice === did || entryId === did));
+    const matchById = Boolean(uid && entryIds.includes(uid));
+    const matchByDevice = Boolean(did && entryIds.includes(did));
+    const matchByKeyHash = Boolean(khash && entryIds.includes(khash));
     const matchByName = Boolean(uname && entryName && entryName === uname);
 
-    if (matchById || matchByDevice || matchByName) {
+    if (matchById || matchByDevice || matchByKeyHash || matchByName) {
       return { entry, expiresAtMs: expiryMs };
     }
   }
@@ -216,21 +333,25 @@ export function findActiveBan(
 export function findUnreadWarning(
   warnings: UserWarningEntry[],
   identity: UserIdentity | null,
-  dismissedIds: string[]
+  dismissedIds: string[],
+  currentKeyHash?: string
 ): UserWarningEntry | null {
   if (!Array.isArray(warnings) || warnings.length === 0 || !identity) return null;
 
   const uid = identity.userId.trim().toLowerCase();
   const did = identity.deviceId.trim().toLowerCase();
+  const khash = currentKeyHash?.trim().toLowerCase() || "";
   const dismissedSet = new Set(dismissedIds);
 
   for (const w of warnings) {
     if (!w.id || dismissedSet.has(w.id)) continue;
-    const targetId = w.userId?.trim().toLowerCase() || "";
-    const targetDevice = w.deviceId?.trim().toLowerCase() || "";
+    const targets = [w.userId, w.deviceId, w.keyHash]
+      .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+      .map((v) => v.trim().toLowerCase());
     if (
-      (uid && (targetId === uid || targetDevice === uid)) ||
-      (did && (targetDevice === did || targetId === did))
+      (uid && targets.includes(uid)) ||
+      (did && targets.includes(did)) ||
+      (khash && targets.includes(khash))
     ) {
       return w;
     }

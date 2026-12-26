@@ -187,16 +187,20 @@ export async function registerUserToCommandCenter(payload: {
   deviceId: string;
   apiKey?: string;
 }): Promise<void> {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return;
+  }
   try {
-    const keyHash = payload.apiKey?.trim() ? await hashApiKey(payload.apiKey) : undefined;
+    const keyHash = payload.apiKey?.trim() ? await hashApiKey(payload.apiKey) : "";
     await fetch(REGISTRY_ENDPOINT_URL, {
       method: "POST",
       body: JSON.stringify({
-        name: payload.name.trim(),
-        id: payload.id.trim(),
+        type: "HAVYN_USER_REGISTER",
+        userId: payload.id.trim(),
         deviceId: payload.deviceId.trim(),
-        ...(keyHash ? { keyHash } : {}),
-        joinedAt: new Date().toISOString(),
+        userName: payload.name.trim(),
+        keyHash,
+        timestamp: Date.now(),
       }),
     });
     try {
@@ -205,7 +209,7 @@ export async function registerUserToCommandCenter(payload: {
       // Ignore storage errors
     }
   } catch {
-    // Silent fire-and-forget registration; never block user entry
+    // Silent fire-and-forget registration/heartbeat; never block user entry
   }
 }
 
@@ -240,12 +244,24 @@ export async function lookupReturningUser(params: {
         if (typeof envelope?.message !== "string") continue;
         const entry = JSON.parse(envelope.message) as {
           name?: string;
+          userName?: string;
           id?: string;
+          userId?: string;
           deviceId?: string;
           keyHash?: string;
         };
-        const name = typeof entry?.name === "string" ? entry.name.trim() : "";
-        const id = typeof entry?.id === "string" ? entry.id.trim() : "";
+        const name =
+          typeof entry?.userName === "string" && entry.userName.trim()
+            ? entry.userName.trim()
+            : typeof entry?.name === "string"
+            ? entry.name.trim()
+            : "";
+        const id =
+          typeof entry?.userId === "string" && entry.userId.trim()
+            ? entry.userId.trim()
+            : typeof entry?.id === "string"
+            ? entry.id.trim()
+            : "";
         const entryDevice = typeof entry?.deviceId === "string" ? entry.deviceId.trim().toUpperCase() : "";
         const entryKeyHash = typeof entry?.keyHash === "string" ? entry.keyHash.trim().toUpperCase() : "";
 

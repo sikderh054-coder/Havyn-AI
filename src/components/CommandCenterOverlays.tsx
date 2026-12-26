@@ -350,7 +350,7 @@ export function UrgentBroadcastModal({
   );
 }
 
-/* 6. Dismissible Live Notice Banner */
+/* 6. Prominent Glowing Frosted-Glass Live Notice Banner */
 export function LiveNoticeBanner({
   text,
   onDismiss,
@@ -359,17 +359,17 @@ export function LiveNoticeBanner({
   onDismiss: () => void;
 }) {
   return (
-    <div className="shrink-0 px-3 sm:px-6 pb-1">
-      <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-2.5 rounded-2xl border border-cyan-400/25 bg-cyan-500/10 px-3.5 py-2 text-xs text-slate-900 backdrop-blur-xl dark:border-cyan-400/25 dark:bg-cyan-400/[0.10] dark:text-cyan-100">
-        <div className="flex min-w-0 items-center gap-2">
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-cyan-600 dark:text-cyan-300" />
-          <span className="truncate font-medium">{text}</span>
+    <div className="shrink-0 z-20 px-3 sm:px-6 pb-1.5">
+      <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 rounded-2xl border border-cyan-400/35 bg-gradient-to-r from-cyan-500/18 via-indigo-500/16 to-cyan-500/18 px-4 py-2.5 text-xs sm:text-[13px] text-slate-950 shadow-[0_0_24px_-6px_rgba(34,211,238,0.35),inset_0_1px_0_rgba(255,255,255,0.22)] backdrop-blur-2xl dark:border-cyan-300/35 dark:from-cyan-400/[0.14] dark:via-indigo-500/[0.14] dark:to-cyan-400/[0.14] dark:text-cyan-50">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-cyan-600 dark:text-cyan-300" />
+          <span className="font-medium leading-snug">{text}</span>
         </div>
         <button
           type="button"
           onClick={onDismiss}
           aria-label="Dismiss notice"
-          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-900/10 dark:text-cyan-200 dark:hover:bg-white/10"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl text-slate-700 hover:bg-slate-900/10 dark:text-cyan-100 dark:hover:bg-white/15"
         >
           <X className="h-3.5 w-3.5" />
         </button>

@@ -45,6 +45,7 @@ import {
   addDismissedWarningId,
   compareVersions,
   getDailyMessageCount,
+  hashApiKey,
   incrementDailyMessageCount,
   loadDismissedBanner,
   loadDismissedPopupIds,
@@ -97,6 +98,7 @@ export default function App() {
   const [vipPass, setVipPass] = useState<VipPassData | null>(null);
   const [deviceId, setDeviceId] = useState<string>(() => loadOrCreateDeviceId());
   const [userIdentity, setUserIdentity] = useState<UserIdentity | null>(() => loadUserIdentity());
+  const [currentKeyHash, setCurrentKeyHash] = useState<string>("");
   const [showVipModal, setShowVipModal] = useState(false);
 
   const [theme, setTheme] = useState<Theme>(() => loadPref<Theme>("theme", "dark"));
@@ -229,7 +231,22 @@ export default function App() {
     };
   }, []);
 
-  // Real-time Remote Command Center sync (on startup, on focus/visibility, and every 30s)
+  // Derive irreversible SHA-256 keyHash whenever apiKey updates (for key-based bans & heartbeats)
+  useEffect(() => {
+    let active = true;
+    if (!apiKey?.trim()) {
+      setCurrentKeyHash("");
+      return;
+    }
+    void hashApiKey(apiKey).then((h) => {
+      if (active) setCurrentKeyHash(h);
+    });
+    return () => {
+      active = false;
+    };
+  }, [apiKey]);
+
+  // Real-time Remote Command Center sync (on startup, on resume/focus, and every 15s)
   useEffect(() => {
     let cancelled = false;
     const syncControls = async () => {
@@ -245,7 +262,7 @@ export default function App() {
 
     const intervalId = window.setInterval(() => {
       void syncControls();
-    }, 30000);
+    }, 15000);
 
     const handleFocus = () => {
       void syncControls();
@@ -277,9 +294,54 @@ export default function App() {
     [deviceId, userIdentity, vipPass]
   );
 
+  // Always-on user heartbeat to ntfy.sh (on launch, on resume/focus, and every 10 minutes)
+  useEffect(() => {
+    if (!apiKey || !vipPass?.registered || !effectiveIdentity.userId || !effectiveIdentity.userName) {
+      return;
+    }
+
+    let lastSentAt = 0;
+    const sendHeartbeat = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastSentAt < 30000) return;
+      lastSentAt = now;
+      void registerUserToCommandCenter({
+        name: effectiveIdentity.userName,
+        id: effectiveIdentity.userId,
+        deviceId: effectiveIdentity.deviceId,
+        apiKey,
+      });
+    };
+
+    // Immediate heartbeat on app launch once onboarding is complete
+    sendHeartbeat(true);
+
+    const heartbeatInterval = window.setInterval(() => {
+      sendHeartbeat(true);
+    }, 600000); // 10 minutes
+
+    const handleResume = () => {
+      if (document.visibilityState === "visible") {
+        sendHeartbeat(false);
+      }
+    };
+    const handleFocus = () => {
+      sendHeartbeat(false);
+    };
+
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleResume);
+
+    return () => {
+      window.clearInterval(heartbeatInterval);
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleResume);
+    };
+  }, [apiKey, effectiveIdentity.deviceId, effectiveIdentity.userId, effectiveIdentity.userName, vipPass?.registered]);
+
   const activeBan = useMemo(
-    () => findActiveBan(controls.bannedUsers, effectiveIdentity, nowMs),
-    [controls.bannedUsers, effectiveIdentity, nowMs]
+    () => findActiveBan(controls.bannedUsers, effectiveIdentity, nowMs, currentKeyHash),
+    [controls.bannedUsers, currentKeyHash, effectiveIdentity, nowMs]
   );
 
   // Live 1-second tick whenever an active timed ban is present so countdown auto-unlocks at 00:00
@@ -292,8 +354,8 @@ export default function App() {
   }, [activeBan]);
 
   const unreadWarning = useMemo(
-    () => findUnreadWarning(controls.userWarnings, effectiveIdentity, dismissedWarnings),
-    [controls.userWarnings, dismissedWarnings, effectiveIdentity]
+    () => findUnreadWarning(controls.userWarnings, effectiveIdentity, dismissedWarnings, currentKeyHash),
+    [controls.userWarnings, currentKeyHash, dismissedWarnings, effectiveIdentity]
   );
 
   const activeUrgentPopup = useMemo(() => {
@@ -881,7 +943,7 @@ export default function App() {
       return (
         <AppLockOverlay
           mode={appLockMode}
-          message={controls.lockMessage}
+          message={controls.maintenanceMessage || controls.lockMessage}
           language={language}
         />
       );
