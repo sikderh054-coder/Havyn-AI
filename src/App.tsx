@@ -51,6 +51,7 @@ import {
   loadDismissedWarningIds,
   loadOrCreateDeviceId,
   loadUserIdentity,
+  lookupReturningUser,
   registerUserToCommandCenter,
   resolveAndPersistDeviceId,
   saveDismissedBanner,
@@ -338,11 +339,44 @@ export default function App() {
     });
   }, []);
 
-  // First-time activation handler
+  // First-time activation handler with smart returning-user auto-restore
   const handleActivated = async (rawKey: string) => {
     await saveEncryptedApiKey(rawKey);
-    setApiKey(rawKey);
     const existingPass = loadVipPass();
+
+    if (existingPass && existingPass.seen && existingPass.registered) {
+      setVipPass(existingPass);
+      setApiKey(rawKey);
+      return;
+    }
+
+    // Check registry for returning user matching hashed API key or permanent hardware deviceId
+    const returning = await lookupReturningUser({ apiKey: rawKey, deviceId });
+    if (returning) {
+      const restoredPass: VipPassData = {
+        memberId: returning.id,
+        deviceId,
+        userName: returning.name,
+        issuedAt: existingPass?.issuedAt || Date.now(),
+        seen: true,
+        registered: true,
+      };
+      saveVipPass(restoredPass);
+      setVipPass(restoredPass);
+
+      const restoredIdentity: UserIdentity = {
+        userName: returning.name,
+        userId: returning.id,
+        deviceId,
+      };
+      saveUserIdentity(restoredIdentity);
+      setUserIdentity(restoredIdentity);
+      setShowVipModal(false);
+      setApiKey(rawKey);
+      return;
+    }
+
+    setApiKey(rawKey);
     if (!existingPass) {
       const freshId = generateMemberPassId();
       const freshPass: VipPassData = {
@@ -389,6 +423,7 @@ export default function App() {
         name: cleanName,
         id: userId,
         deviceId,
+        apiKey: apiKey || undefined,
       });
     }
 

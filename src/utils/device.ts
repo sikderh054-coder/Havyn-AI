@@ -153,18 +153,49 @@ export function hasRegisteredWithCommandCenter(): boolean {
   }
 }
 
+// Irreversible one-way SHA-256 hash of the API key (never transmits plaintext keys externally)
+export async function hashApiKey(apiKey: string): Promise<string> {
+  const normalized = `havyn-key:${apiKey.trim()}`;
+  try {
+    if (typeof crypto !== "undefined" && crypto.subtle) {
+      const data = new TextEncoder().encode(normalized);
+      const digest = await crypto.subtle.digest("SHA-256", data);
+      const bytes = new Uint8Array(digest);
+      return Array.from(bytes.slice(0, 8), (b) => b.toString(16).toUpperCase().padStart(2, "0")).join("");
+    }
+  } catch {
+    // Fallback below
+  }
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < normalized.length; i++) {
+    const ch = normalized.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return (
+    (h1 >>> 0).toString(16).toUpperCase().padStart(8, "0") +
+    (h2 >>> 0).toString(16).toUpperCase().padStart(8, "0")
+  );
+}
+
 export async function registerUserToCommandCenter(payload: {
   name: string;
   id: string;
   deviceId: string;
+  apiKey?: string;
 }): Promise<void> {
   try {
+    const keyHash = payload.apiKey?.trim() ? await hashApiKey(payload.apiKey) : undefined;
     await fetch(REGISTRY_ENDPOINT_URL, {
       method: "POST",
       body: JSON.stringify({
         name: payload.name.trim(),
         id: payload.id.trim(),
         deviceId: payload.deviceId.trim(),
+        ...(keyHash ? { keyHash } : {}),
         joinedAt: new Date().toISOString(),
       }),
     });
@@ -175,6 +206,66 @@ export async function registerUserToCommandCenter(payload: {
     }
   } catch {
     // Silent fire-and-forget registration; never block user entry
+  }
+}
+
+export async function lookupReturningUser(params: {
+  apiKey: string;
+  deviceId: string;
+}): Promise<{ name: string; id: string; deviceId?: string } | null> {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return null;
+  }
+
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 6000);
+  try {
+    const targetKeyHash = params.apiKey.trim() ? await hashApiKey(params.apiKey) : "";
+    const targetDeviceId = params.deviceId.trim().toUpperCase();
+
+    const res = await fetch(`${REGISTRY_ENDPOINT_URL}/json?poll=1&since=all`, {
+      method: "GET",
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+
+    const rawText = await res.text();
+    const lines = rawText.split(/\r?\n/).filter((l) => l.trim().length > 0);
+
+    // Search newest entries first so the latest name/ID registration wins
+    for (let i = lines.length - 1; i >= 0; i--) {
+      try {
+        const envelope = JSON.parse(lines[i]) as { message?: string };
+        if (typeof envelope?.message !== "string") continue;
+        const entry = JSON.parse(envelope.message) as {
+          name?: string;
+          id?: string;
+          deviceId?: string;
+          keyHash?: string;
+        };
+        const name = typeof entry?.name === "string" ? entry.name.trim() : "";
+        const id = typeof entry?.id === "string" ? entry.id.trim() : "";
+        const entryDevice = typeof entry?.deviceId === "string" ? entry.deviceId.trim().toUpperCase() : "";
+        const entryKeyHash = typeof entry?.keyHash === "string" ? entry.keyHash.trim().toUpperCase() : "";
+
+        if (!name || !id) continue;
+
+        const keyMatched = Boolean(targetKeyHash && entryKeyHash && entryKeyHash === targetKeyHash);
+        const deviceMatched = Boolean(targetDeviceId && entryDevice && entryDevice === targetDeviceId);
+
+        if (keyMatched || deviceMatched) {
+          return { name, id, deviceId: entryDevice || undefined };
+        }
+      } catch {
+        // Skip non-JSON ntfy lines
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
   }
 }
 

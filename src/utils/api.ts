@@ -2,7 +2,11 @@ import { Attachment, ChatMessage, Citation, Language, Persona, RouteTier } from 
 
 const REQUEST_TIMEOUT_MS = 30000;
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
-const DEFAULT_MODEL = "gemini-2.5-flash";
+const MODEL_CANDIDATES = [
+  "gemini-3.5-flash-lite",
+  "gemini-3-flash-preview",
+  "gemini-2.5-flash-lite",
+] as const;
 
 // Permanent Havyn AI identity & ownership system instruction (enforced directly on every request)
 const HAVYN_CORE_SYSTEM_INSTRUCTION = `
@@ -50,9 +54,36 @@ function getOfflineNotice(language: Language): string {
     : "You are offline. Connect to the internet to generate new AI responses (Saved Vault remains available offline).";
 }
 
-function redactKey(text: string, apiKey: string): string {
-  if (!apiKey || apiKey.length < 10) return text;
-  return text.split(apiKey).join("[redacted]");
+function getCleanHavynNotice(
+  code: "auth" | "rate_limit" | "empty" | "timeout" | "server",
+  language: Language
+): string {
+  if (language === "bn") {
+    switch (code) {
+      case "auth":
+        return "আপনার Havyn অ্যাক্সেস কী যাচাই করা যায়নি। অনুগ্রহ করে সেটিংসে গিয়ে কী-টি পরীক্ষা বা আপডেট করুন।";
+      case "rate_limit":
+        return "অতিরিক্ত চাহিদার কারণে Havyn AI নিউরাল কোর ক্ষণিকের জন্য বিশ্রামে আছে। একটু পর আবার চেষ্টা করুন।";
+      case "empty":
+        return "Havyn AI এই প্রশ্নের উত্তর তৈরি করতে পারেনি। অনুগ্রহ করে আবার চেষ্টা করুন বা প্রশ্নটি অন্যভাবে লিখুন।";
+      case "timeout":
+        return "অনুরোধটি ৩০ সেকেন্ডের বেশি সময় নিয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।";
+      case "server":
+        return "Havyn AI নিউরাল কোর সাময়িকভাবে ব্যস্ত আছে। অনুগ্রহ করে একটু পর আবার চেষ্টা করুন।";
+    }
+  }
+  switch (code) {
+    case "auth":
+      return "Your Havyn access key could not be verified. Please double-check or update your key in Settings.";
+    case "rate_limit":
+      return "Havyn AI Neural Core is cooling down briefly due to high demand. Please try again in a moment.";
+    case "empty":
+      return "Havyn AI could not generate a response for this prompt. Please tap Retry or rephrase your message.";
+    case "timeout":
+      return "The request took longer than 30 seconds and timed out. Please tap Retry.";
+    case "server":
+      return "Havyn AI Neural Core is temporarily busy. Please tap Retry in a moment.";
+  }
 }
 
 function sanitizeIdentityLeak(text: string): string {
@@ -357,13 +388,10 @@ export async function validateApiKey(apiKey: string): Promise<{ valid: boolean; 
     if (res.ok) {
       return { valid: true };
     }
-    const errBody = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
-    let msg =
-      typeof errBody?.error?.message === "string" && errBody.error.message.trim()
-        ? errBody.error.message.trim()
-        : "Your access key could not be verified. Please check that you copied the full key.";
-    msg = redactKey(msg, trimmedKey);
-    return { valid: false, message: msg };
+    return {
+      valid: false,
+      message: "Your Havyn access key could not be verified. Please make sure you copied the full key and try again.",
+    };
   } catch {
     return {
       valid: false,
@@ -474,201 +502,197 @@ export async function requestHavynChat(opts: ChatRequestOptions): Promise<ChatRe
     ? "vision"
     : "standard";
 
-  const streamEndpoint = `${GEMINI_API_BASE}/${DEFAULT_MODEL}:streamGenerateContent?alt=sse&key=${encodeURIComponent(
-    trimmedKey
-  )}`;
+  let lastRateLimitRetry: number | undefined;
+  let sawRateLimit = false;
+  let sawEmpty = false;
+  let sawTimeout = false;
 
-  let tryWithSearchTool = shouldFetchLiveWeb;
-  const maxAttempts = 2;
+  for (const modelName of MODEL_CANDIDATES) {
+    const streamEndpoint = `${GEMINI_API_BASE}/${modelName}:streamGenerateContent?alt=sse&key=${encodeURIComponent(
+      trimmedKey
+    )}`;
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    if (opts.signal?.aborted) {
-      return { ok: false, code: "aborted", message: "" };
-    }
+    // Try with live search grounding first when enabled, then without tools if needed
+    const toolModes = shouldFetchLiveWeb ? [true, false] : [false];
 
-    const attemptController = new AbortController();
-    let timedOut = false;
-
-    const onExternalAbort = () => attemptController.abort();
-    opts.signal?.addEventListener("abort", onExternalAbort, { once: true });
-
-    const timeoutId = window.setTimeout(() => {
-      timedOut = true;
-      attemptController.abort();
-    }, REQUEST_TIMEOUT_MS);
-
-    const requestBody: Record<string, unknown> = {
-      system_instruction: { parts: [{ text: systemInstruction }] },
-      contents,
-      ...(tryWithSearchTool ? { tools: [{ google_search: {} }] } : {}),
-    };
-
-    let res: Response;
-    try {
-      res = await fetch(streamEndpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(requestBody),
-        signal: attemptController.signal,
-      });
-    } catch {
-      window.clearTimeout(timeoutId);
-      opts.signal?.removeEventListener("abort", onExternalAbort);
-
+    for (const useSearchTool of toolModes) {
       if (opts.signal?.aborted) {
         return { ok: false, code: "aborted", message: "" };
       }
 
-      if (timedOut) {
-        return {
-          ok: false,
-          code: "timeout",
-          message:
-            opts.language === "bn"
-              ? "অনুরোধটি ৩০ সেকেন্ডের বেশি সময় নিয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।"
-              : "The request took longer than 30 seconds and timed out. Please tap Retry.",
-        };
-      }
+      const attemptController = new AbortController();
+      let timedOut = false;
 
-      // Immediately return friendly offline notice on network failure
-      return {
-        ok: false,
-        code: "offline",
-        message: getOfflineNotice(opts.language),
+      const onExternalAbort = () => attemptController.abort();
+      opts.signal?.addEventListener("abort", onExternalAbort, { once: true });
+
+      const timeoutId = window.setTimeout(() => {
+        timedOut = true;
+        attemptController.abort();
+      }, REQUEST_TIMEOUT_MS);
+
+      const requestBody: Record<string, unknown> = {
+        system_instruction: { parts: [{ text: systemInstruction }] },
+        contents,
+        ...(useSearchTool ? { tools: [{ google_search: {} }] } : {}),
       };
-    }
 
-    if (!res.ok) {
-      let errMsg = "";
+      let res: Response;
       try {
-        const errJson = (await res.json()) as { error?: { message?: string } };
-        if (typeof errJson?.error?.message === "string") {
-          errMsg = errJson.error.message.trim();
-        }
+        res = await fetch(streamEndpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(requestBody),
+          signal: attemptController.signal,
+        });
       } catch {
-        errMsg = (await res.text().catch(() => "")).slice(0, 300);
+        window.clearTimeout(timeoutId);
+        opts.signal?.removeEventListener("abort", onExternalAbort);
+
+        if (opts.signal?.aborted) {
+          return { ok: false, code: "aborted", message: "" };
+        }
+        if (timedOut) {
+          sawTimeout = true;
+          break; // Move to next fallback model
+        }
+        // Immediately return friendly offline notice on network drop
+        return {
+          ok: false,
+          code: "offline",
+          message: getOfflineNotice(opts.language),
+        };
+      }
+
+      if (!res.ok) {
+        let rawErr = "";
+        try {
+          const errJson = (await res.json()) as { error?: { message?: string } };
+          if (typeof errJson?.error?.message === "string") {
+            rawErr = errJson.error.message.trim();
+          }
+        } catch {
+          rawErr = "";
+        }
+
+        window.clearTimeout(timeoutId);
+        opts.signal?.removeEventListener("abort", onExternalAbort);
+
+        const isAuth =
+          res.status === 401 ||
+          res.status === 403 ||
+          /API_KEY_INVALID|PERMISSION_DENIED|invalid api key|unauthenticated/i.test(rawErr);
+
+        if (isAuth) {
+          return {
+            ok: false,
+            code: "auth",
+            message: getCleanHavynNotice("auth", opts.language),
+          };
+        }
+
+        const isRateLimit =
+          res.status === 429 || /RESOURCE_EXHAUSTED|quota|rate.?limit/i.test(rawErr);
+
+        if (isRateLimit) {
+          sawRateLimit = true;
+          lastRateLimitRetry = extractRetryAfterSeconds(rawErr);
+          if (useSearchTool) {
+            await new Promise((r) => setTimeout(r, 200));
+            continue; // Retry same model without search tool
+          }
+          break; // Try next fallback model
+        }
+
+        // If search tool failed with non-auth error, retry same model without search tool
+        if (useSearchTool) {
+          await new Promise((r) => setTimeout(r, 200));
+          continue;
+        }
+
+        // For 404 / deprecated model / 400 / 5xx, silently advance to next fallback model
+        break;
+      }
+
+      let parsed: { text: string; citations: Citation[]; finishReason?: string };
+      try {
+        parsed = await parseSseStream(res);
+      } catch {
+        window.clearTimeout(timeoutId);
+        opts.signal?.removeEventListener("abort", onExternalAbort);
+
+        if (opts.signal?.aborted) {
+          return { ok: false, code: "aborted", message: "" };
+        }
+        if (timedOut) {
+          sawTimeout = true;
+          break;
+        }
+        return {
+          ok: false,
+          code: "offline",
+          message: getOfflineNotice(opts.language),
+        };
       }
 
       window.clearTimeout(timeoutId);
       opts.signal?.removeEventListener("abort", onExternalAbort);
 
-      const safeErrMsg = redactKey(errMsg, trimmedKey);
-      const isAuth =
-        res.status === 401 ||
-        res.status === 403 ||
-        /API_KEY_INVALID|PERMISSION_DENIED|invalid api key|unauthenticated/i.test(safeErrMsg);
-      const isRateLimit =
-        res.status === 429 || /RESOURCE_EXHAUSTED|quota|rate.?limit/i.test(safeErrMsg);
-
-      // Silent fallback: if google_search tool fails or hits quota on a non-auth error, retry once without tools
-      if (tryWithSearchTool && attempt < maxAttempts && !isAuth) {
-        tryWithSearchTool = false;
-        await new Promise((r) => setTimeout(r, 300));
-        continue;
+      if (!parsed.text) {
+        sawEmpty = true;
+        if (useSearchTool) continue; // Retry same model without search tool
+        break; // Advance to next fallback model
       }
 
-      if (
-        attempt < maxAttempts &&
-        (res.status === 502 || res.status === 503 || res.status === 504)
-      ) {
-        await new Promise((r) => setTimeout(r, 450));
-        continue;
-      }
-
-      if (isAuth) {
-        return {
-          ok: false,
-          code: "auth",
-          message:
-            safeErrMsg ||
-            "Your access key could not be verified. Please check or update your key in Settings.",
-        };
-      }
-
-      if (isRateLimit) {
-        return {
-          ok: false,
-          code: "rate_limit",
-          message: `Momentary per-minute capacity limit reached. Cooling down briefly before your next message.${
-            safeErrMsg ? ` (${safeErrMsg})` : ""
-          }`,
-          retryAfterSeconds: extractRetryAfterSeconds(safeErrMsg),
-        };
-      }
-
-      return {
-        ok: false,
-        code: "server",
-        message: safeErrMsg || `Request failed (HTTP ${res.status}). Please tap Retry.`,
-      };
-    }
-
-    let parsed: { text: string; citations: Citation[]; finishReason?: string };
-    try {
-      parsed = await parseSseStream(res);
-    } catch {
-      window.clearTimeout(timeoutId);
-      opts.signal?.removeEventListener("abort", onExternalAbort);
-
-      if (opts.signal?.aborted) {
-        return { ok: false, code: "aborted", message: "" };
-      }
-      if (timedOut) {
-        return {
-          ok: false,
-          code: "timeout",
-          message:
-            opts.language === "bn"
-              ? "অনুরোধটি ৩০ সেকেন্ডের বেশি সময় নিয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।"
-              : "The request took longer than 30 seconds and timed out. Please tap Retry.",
-        };
-      }
-      return {
-        ok: false,
-        code: "offline",
-        message: getOfflineNotice(opts.language),
-      };
-    }
-
-    window.clearTimeout(timeoutId);
-    opts.signal?.removeEventListener("abort", onExternalAbort);
-
-    if (!parsed.text) {
-      if (tryWithSearchTool && attempt < maxAttempts) {
-        tryWithSearchTool = false;
-        continue;
-      }
-      const reasonNote = parsed.finishReason ? ` (${parsed.finishReason})` : "";
-      return {
-        ok: false,
-        code: "empty",
-        message: `Havyn AI returned an empty response${reasonNote}. Please tap Retry or rephrase your message.`,
-      };
-    }
-
-    const cleanedText = sanitizeIdentityLeak(parsed.text);
-    const seenUrls = new Set<string>(parsed.citations.map((c) => c.url));
-    const mergedCitations: Citation[] = [...parsed.citations];
-    if (shouldFetchLiveWeb) {
-      for (const art of liveNews) {
-        if (art.link && !seenUrls.has(art.link)) {
-          seenUrls.add(art.link);
-          mergedCitations.push({ url: art.link, title: art.title });
+      const cleanedText = sanitizeIdentityLeak(parsed.text);
+      const seenUrls = new Set<string>(parsed.citations.map((c) => c.url));
+      const mergedCitations: Citation[] = [...parsed.citations];
+      if (shouldFetchLiveWeb) {
+        for (const art of liveNews) {
+          if (art.link && !seenUrls.has(art.link)) {
+            seenUrls.add(art.link);
+            mergedCitations.push({ url: art.link, title: art.title });
+          }
         }
       }
-    }
 
+      return {
+        ok: true,
+        text: cleanedText,
+        citations: shouldFetchLiveWeb ? mergedCitations.slice(0, 8) : [],
+        route: routeTier,
+      };
+    }
+  }
+
+  if (sawRateLimit) {
     return {
-      ok: true,
-      text: cleanedText,
-      citations: shouldFetchLiveWeb ? mergedCitations.slice(0, 8) : [],
-      route: routeTier,
+      ok: false,
+      code: "rate_limit",
+      message: getCleanHavynNotice("rate_limit", opts.language),
+      retryAfterSeconds: lastRateLimitRetry ?? 20,
+    };
+  }
+
+  if (sawTimeout) {
+    return {
+      ok: false,
+      code: "timeout",
+      message: getCleanHavynNotice("timeout", opts.language),
+    };
+  }
+
+  if (sawEmpty) {
+    return {
+      ok: false,
+      code: "empty",
+      message: getCleanHavynNotice("empty", opts.language),
     };
   }
 
   return {
     ok: false,
     code: "server",
-    message: "Unable to complete request. Please tap Retry.",
+    message: getCleanHavynNotice("server", opts.language),
   };
 }

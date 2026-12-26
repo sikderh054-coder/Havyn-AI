@@ -512,97 +512,95 @@ app.post("/api/chat", async (req, res) => {
 
   const routeTier = shouldFetchLiveWeb ? "web" : hasMedia || mode === "study" ? "vision" : "standard";
   const ai = createClient(apiKey);
-  const maxAttempts = 2; // 1 primary + 1 automatic retry on transient network drops
+  const modelCandidates = [
+    "gemini-3.5-flash-lite",
+    "gemini-3-flash-preview",
+    "gemini-2.5-flash-lite",
+  ];
   let lastErr: unknown = null;
-  let tryWithSearchTool = shouldFetchLiveWeb;
+  let sawRateLimit = false;
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      const response = await withTimeout(
-        ai.models.generateContent({
-          model: "gemini-2.5-flash",
-          contents: contents as unknown as Parameters<typeof ai.models.generateContent>[0]["contents"],
-          config: {
-            systemInstruction,
-            ...(tryWithSearchTool ? { tools: [{ googleSearch: {} }] } : {}),
-          },
-        }),
-        30000,
-        "Neural Core request"
-      );
+  for (const modelName of modelCandidates) {
+    const toolModes = shouldFetchLiveWeb ? [true, false] : [false];
+    for (const tryWithSearchTool of toolModes) {
+      try {
+        const response = await withTimeout(
+          ai.models.generateContent({
+            model: modelName,
+            contents: contents as unknown as Parameters<typeof ai.models.generateContent>[0]["contents"],
+            config: {
+              systemInstruction,
+              ...(tryWithSearchTool ? { tools: [{ googleSearch: {} }] } : {}),
+            },
+          }),
+          30000,
+          "Neural Core request"
+        );
 
-      const { text, finishReason } = extractResponseText(response);
-      if (!text) {
-        // If search tool returned empty, silently retry once without tool using injected RSS headlines
-        if (tryWithSearchTool && liveNews.length > 0 && attempt < maxAttempts) {
-          tryWithSearchTool = false;
-          continue;
+        const { text } = extractResponseText(response);
+        if (!text) {
+          if (tryWithSearchTool) continue;
+          break;
         }
-        const reasonNote = finishReason ? ` (${finishReason})` : "";
-        res.status(502).json({
-          code: "empty",
-          message: `Havyn AI returned an empty response${reasonNote}. Please tap Retry or rephrase your message.`,
+
+        const cleanedText = sanitizeIdentityLeak(text);
+        const searchCitations = tryWithSearchTool ? extractGroundingCitations(response) : [];
+        const seenUrls = new Set<string>(searchCitations.map((c) => c.url));
+        const mergedCitations = [...searchCitations];
+        for (const art of liveNews) {
+          if (art.link && !seenUrls.has(art.link)) {
+            seenUrls.add(art.link);
+            mergedCitations.push({ url: art.link, title: art.title });
+          }
+        }
+
+        res.json({
+          text: cleanedText,
+          citations: shouldFetchLiveWeb ? mergedCitations.slice(0, 8) : [],
+          route: routeTier,
         });
         return;
-      }
-
-      const cleanedText = sanitizeIdentityLeak(text);
-      const searchCitations = tryWithSearchTool ? extractGroundingCitations(response) : [];
-      const seenUrls = new Set<string>(searchCitations.map((c) => c.url));
-      const mergedCitations = [...searchCitations];
-      for (const art of liveNews) {
-        if (art.link && !seenUrls.has(art.link)) {
-          seenUrls.add(art.link);
-          mergedCitations.push({ url: art.link, title: art.title });
+      } catch (err) {
+        lastErr = err;
+        const errInfo = classifyError(err);
+        if (errInfo.kind === "auth") {
+          res.status(401).json({
+            code: "auth",
+            message: errInfo.message,
+          });
+          return;
         }
+        if (errInfo.kind === "rate_limit") {
+          sawRateLimit = true;
+          if (tryWithSearchTool) {
+            await new Promise((r) => setTimeout(r, 200));
+            continue;
+          }
+          break;
+        }
+        if (tryWithSearchTool) {
+          await new Promise((r) => setTimeout(r, 200));
+          continue;
+        }
+        break;
       }
-
-      res.json({
-        text: cleanedText,
-        citations: shouldFetchLiveWeb ? mergedCitations.slice(0, 8) : [],
-        route: routeTier,
-      });
-      return;
-    } catch (err) {
-      lastErr = err;
-      const errInfo = classifyError(err);
-      // Silent fallback: if googleSearch tool hits rate limit or fails, retry without tool using injected live RSS news
-      if (tryWithSearchTool && attempt < maxAttempts && errInfo.kind !== "auth") {
-        tryWithSearchTool = false;
-        await new Promise((r) => setTimeout(r, 300));
-        continue;
-      }
-      if (attempt < maxAttempts && isTransientNetworkError(err)) {
-        await new Promise((r) => setTimeout(r, 450));
-        continue;
-      }
-      break;
     }
   }
 
   const classified = classifyError(lastErr);
-  const readableMessage = extractReadableErrorMessage(lastErr, apiKey);
 
-  if (classified.kind === "rate_limit") {
+  if (sawRateLimit || classified.kind === "rate_limit") {
     res.status(429).json({
       code: "rate_limit",
-      message: `${classified.message} (${readableMessage})`,
+      message: "Havyn AI Neural Core is cooling down briefly due to high demand. Please try again in a moment.",
       retryAfterSeconds: classified.retryAfterSeconds ?? 20,
-    });
-    return;
-  }
-
-  if (classified.kind === "auth") {
-    res.status(401).json({
-      code: "auth",
-      message: readableMessage || classified.message,
     });
     return;
   }
 
   res.status(502).json({
     code: "server",
-    message: readableMessage,
+    message: "Havyn AI Neural Core is temporarily busy. Please tap Retry in a moment.",
   });
 });
 
