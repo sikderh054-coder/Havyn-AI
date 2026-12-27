@@ -29,6 +29,7 @@ import {
   clearEncryptedApiKey,
   clearEncryptedVault,
   generateMemberPassId,
+  hasStoredApiKey,
   loadEncryptedApiKey,
   loadEncryptedVault,
   loadPref,
@@ -65,7 +66,6 @@ import {
 import { getStrings } from "./utils/i18n";
 import { requestHavynChat } from "./utils/api";
 import { AmbientBackdrop } from "./components/AmbientBackdrop";
-import { HavynLogoMark } from "./components/HavynLogo";
 import { ActivationScreen } from "./components/ActivationScreen";
 import { VipWelcomePass } from "./components/VipWelcomePass";
 import { BrandModal } from "./components/BrandModal";
@@ -93,7 +93,7 @@ function makeTitleFromText(text: string, fallback: string): string {
 }
 
 export default function App() {
-  const [booting, setBooting] = useState(true);
+  const [hasKeyOnDisk, setHasKeyOnDisk] = useState<boolean>(() => hasStoredApiKey());
   const [apiKey, setApiKey] = useState<string | null>(null);
   const [vipPass, setVipPass] = useState<VipPassData | null>(null);
   const [deviceId, setDeviceId] = useState<string>(() => loadOrCreateDeviceId());
@@ -101,7 +101,7 @@ export default function App() {
   const [currentKeyHash, setCurrentKeyHash] = useState<string>("");
   const [showVipModal, setShowVipModal] = useState(false);
 
-  const [theme, setTheme] = useState<Theme>(() => loadPref<Theme>("theme", "dark"));
+  const [theme, setTheme] = useState<Theme>(() => loadPref<Theme>("theme", "light"));
   const [language, setLanguage] = useState<Language>(() => loadPref<Language>("language", "en"));
   const [persona, setPersona] = useState<Persona>(() => loadPref<Persona>("persona", "friendly"));
   const [activeTab, setActiveTab] = useState<AppTab>("chat");
@@ -223,6 +223,7 @@ export default function App() {
       if (!active) return;
       setDeviceId(resolvedDeviceId);
       setApiKey(storedKey);
+      setHasKeyOnDisk(Boolean(storedKey));
       setVault(storedVault);
 
       const syncedPass =
@@ -274,7 +275,6 @@ export default function App() {
           saveUserIdentity(restoredIdentity);
           setUserIdentity(restoredIdentity);
           setShowVipModal(false);
-          setBooting(false);
           return;
         }
       }
@@ -282,7 +282,6 @@ export default function App() {
       if (storedKey && syncedPass && (!syncedPass.seen || !syncedPass.registered)) {
         setShowVipModal(true);
       }
-      setBooting(false);
     })();
     return () => {
       active = false;
@@ -469,6 +468,7 @@ export default function App() {
 
     if (existingPass && existingPass.seen && existingPass.registered) {
       setVipPass(existingPass);
+      setHasKeyOnDisk(true);
       setApiKey(rawKey);
       return;
     }
@@ -495,10 +495,12 @@ export default function App() {
       saveUserIdentity(restoredIdentity);
       setUserIdentity(restoredIdentity);
       setShowVipModal(false);
+      setHasKeyOnDisk(true);
       setApiKey(rawKey);
       return;
     }
 
+    setHasKeyOnDisk(true);
     setApiKey(rawKey);
     if (!existingPass) {
       const freshId = generateMemberPassId();
@@ -556,12 +558,14 @@ export default function App() {
 
   const handleReplaceKey = async (newKey: string) => {
     await saveEncryptedApiKey(newKey);
+    setHasKeyOnDisk(true);
     setApiKey(newKey);
   };
 
   const handleRemoveKey = () => {
     abortRef.current?.abort();
     clearEncryptedApiKey();
+    setHasKeyOnDisk(false);
     setApiKey(null);
     setSettingsOpen(false);
   };
@@ -1041,17 +1045,8 @@ export default function App() {
     );
   }
 
-  if (booting) {
-    return (
-      <div className="relative flex min-h-[100dvh] items-center justify-center">
-        <AmbientBackdrop />
-        <HavynLogoMark size="lg" className="animate-orb-breathe" />
-      </div>
-    );
-  }
-
   // First-time Activation Flow (no stored encrypted key yet)
-  if (!apiKey) {
+  if (!hasKeyOnDisk && !apiKey) {
     return (
       <>
         <AmbientBackdrop />
@@ -1317,8 +1312,8 @@ export default function App() {
 
       {/* Hands-Free Smart Live Voice Mode */}
       <VoiceOrbModal
-        open={voiceOpen && controls.features.voiceMode}
-        apiKey={apiKey}
+        open={voiceOpen && controls.features.voiceMode && Boolean(apiKey)}
+        apiKey={apiKey || ""}
         language={language}
         persona={persona}
         liveWeb={controls.features.liveWeb ? liveWeb : false}
