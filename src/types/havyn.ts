@@ -5,7 +5,7 @@ export type Persona = "friendly" | "tutor" | "coder";
 export type RouteTier = "standard" | "vision" | "web" | "turbo";
 
 export const APP_ID = "havyn-ai" as const;
-export const CURRENT_APP_VERSION = "2.0" as const;
+export const CURRENT_APP_VERSION = "2.1" as const;
 export const APP_VERSION = CURRENT_APP_VERSION;
 export const REMOTE_CONTROLS_BASE_URL =
   "https://raw.githubusercontent.com/sikderh054-coder/Havyn-Store/main/public/app-controls.json" as const;

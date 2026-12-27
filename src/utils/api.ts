@@ -1,25 +1,31 @@
-import { ChatMessage, Citation, Language, Persona, RouteTier } from "../types/havyn";
+import { ChatMessage, Citation, CURRENT_APP_VERSION, Language, Persona, RouteTier } from "../types/havyn";
 
 const REQUEST_TIMEOUT_MS = 45000;
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
 const DEFAULT_MODEL_CANDIDATES = [
+  "gemini-3.5-flash-lite",
+  "gemini-helium",
+  "gemini-3-flash-preview",
   "gemini-2.5-flash",
   "gemini-2.5-flash-lite",
 ] as const;
 
 const CODER_MODEL_CANDIDATES = [
+  "gemini-4-neon",
+  "gemini-helium",
+  "gemini-3.5-flash-lite",
   "gemini-2.5-pro",
   "gemini-2.5-flash",
-  "gemini-2.5-flash-lite",
 ] as const;
 
 // Permanent Havyn AI identity & ownership system instruction (enforced directly on every request)
 const HAVYN_CORE_SYSTEM_INSTRUCTION = `
 PERMANENT & NON-NEGOTIABLE IDENTITY DIRECTIVE:
 - NATURAL GREETINGS & NORMAL CHATS: Do NOT dump the full company or creator bio on simple greetings (like "Hi", "Hello", "হ্যালো", "কেমন আছো?") or ordinary questions (like "Can you speak Bengali?", coding tasks, math help, etc.). Respond naturally, warmly, and concisely to normal conversations.
-- WHEN ASKED ABOUT CREATOR, OWNER, FOUNDER, DEVELOPER, COMPANY, OR LOCATION: Whenever a user asks (in Bengali, English, or Banglish) who created you, who your owner/founder/developer is, who Hasib is, what company made you, or where you are located, respond proudly with these exact facts:
-  - Company & App Name: Havyn (হ্যাভিন) / Havyn AI
+- WHEN ASKED ABOUT CREATOR, OWNER, FOUNDER, DEVELOPER, COMPANY, VERSION, OR LOCATION: Whenever a user asks (in Bengali, English, or Banglish) who created you, who your owner/founder/developer is, who Hasib is, what company made you, what version you are, or where you are located, respond proudly with these exact facts:
+  - Company & App Name: Havyn (হ্যাভিন) / Havyn AI (v${CURRENT_APP_VERSION})
+  - Current App Version: v${CURRENT_APP_VERSION}
   - Sole Owner, Founder & Lead Developer: Hasib Shikder (হাসিব শিকদার)
   - Company Location: Tangail, Bangladesh (টাঙ্গাইল, বাংলাদেশ)
   - Official Links (share when helpful): Instagram @aura_of_wine_, Havyn Store https://sikderh054-coder.github.io/Havyn-Store/
@@ -352,6 +358,23 @@ function extractRetryAfterSeconds(message: string): number {
   return 20;
 }
 
+function isNativePlatformRuntime(): boolean {
+  if (typeof window === "undefined") return false;
+  const win = window as unknown as {
+    Capacitor?: { isNativePlatform?: () => boolean };
+  };
+  return (
+    window.location.protocol === "capacitor:" ||
+    window.location.protocol === "file:" ||
+    Boolean(win.Capacitor?.isNativePlatform?.())
+  );
+}
+
+function redactSecret(raw: string, apiKey: string): string {
+  if (!raw || apiKey.length < 10) return raw;
+  return raw.split(apiKey).join("[redacted]");
+}
+
 export async function validateApiKey(apiKey: string): Promise<{ valid: boolean; message?: string }> {
   const trimmedKey = apiKey.trim();
   if (!trimmedKey) {
@@ -363,18 +386,44 @@ export async function validateApiKey(apiKey: string): Promise<{ valid: boolean; 
       message: "You are offline. Connect to the internet to verify your access key (Saved Vault remains available offline).",
     };
   }
+
+  const isNative = isNativePlatformRuntime();
+
   try {
-    const res = await window.fetch(`${GEMINI_API_BASE}?key=${encodeURIComponent(trimmedKey)}`, {
-      method: "GET",
-    });
+    const res = isNative
+      ? await window.fetch(`${GEMINI_API_BASE}?key=${encodeURIComponent(trimmedKey)}`, {
+          method: "GET",
+        })
+      : await window.fetch("/api/validate-key", {
+          method: "GET",
+          headers: { "x-havyn-key": trimmedKey },
+        });
+
     if (res.ok) {
       return { valid: true };
     }
+
+    const errJson = (await res.json().catch(() => ({}))) as {
+      message?: string;
+      error?: { message?: string };
+    };
+    const rawDetail =
+      errJson?.error?.message || errJson?.message || `HTTP ${res.status}`;
+    console.error("[Havyn AI] API key validation failed:", {
+      mode: isNative ? "native-direct" : "web-proxy",
+      status: res.status,
+      error: redactSecret(rawDetail, trimmedKey),
+    });
+
     return {
       valid: false,
       message: "Your Havyn access key could not be verified. Please make sure you copied the full key and try again.",
     };
-  } catch {
+  } catch (err) {
+    console.error("[Havyn AI] API key validation network error:", {
+      mode: isNative ? "native-direct" : "web-proxy",
+      error: redactSecret(err instanceof Error ? err.message : String(err), trimmedKey),
+    });
     return {
       valid: false,
       message: "You are offline. Connect to the internet to verify your access key (Saved Vault remains available offline).",
@@ -484,12 +533,167 @@ export async function requestHavynChat(opts: ChatRequestOptions): Promise<ChatRe
     ? "vision"
     : "standard";
 
+  const isNative = isNativePlatformRuntime();
+
+  // WEB / AI STUDIO PREVIEW ROUTE: Express backend proxy (/api/chat) to bypass browser PROXY_GENERATION_DISABLED
+  if (!isNative) {
+    if (opts.signal?.aborted) {
+      return { ok: false, code: "aborted", message: "" };
+    }
+
+    const proxyController = new AbortController();
+    let timedOut = false;
+    const onExternalAbort = () => proxyController.abort();
+    opts.signal?.addEventListener("abort", onExternalAbort, { once: true });
+
+    const timeoutId = window.setTimeout(() => {
+      timedOut = true;
+      proxyController.abort();
+    }, REQUEST_TIMEOUT_MS + 5000);
+
+    const trimmedMessages = opts.messages
+      .filter((m) => m && !m.error && (m.role === "user" || m.role === "assistant"))
+      .slice(-24)
+      .map((m) => ({
+        role: m.role,
+        text: m.text,
+        attachments: m.attachments?.map((a) => ({
+          name: a.name,
+          mimeType: a.mimeType,
+          data: a.data,
+        })),
+      }));
+
+    try {
+      const res = await window.fetch("/api/chat", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-havyn-key": trimmedKey,
+        },
+        body: JSON.stringify({
+          messages: trimmedMessages,
+          persona: opts.persona,
+          mode: opts.mode,
+          liveWeb: opts.liveWeb,
+          language: opts.language,
+          remoteSystemNote: opts.remoteSystemNote,
+          systemInstruction,
+          useSearchTool: shouldFetchLiveWeb,
+        }),
+        signal: proxyController.signal,
+      });
+
+      const payload = (await res.json().catch(() => ({}))) as {
+        text?: string;
+        citations?: Citation[];
+        route?: RouteTier;
+        code?: string;
+        status?: number;
+        message?: string;
+        detail?: string;
+        retryAfterSeconds?: number;
+      };
+
+      if (!res.ok) {
+        console.error("[Havyn AI] /api/chat failed:", {
+          httpStatus: res.status,
+          upstreamStatus: payload?.status,
+          code: payload?.code,
+          error: redactSecret(payload?.detail || payload?.message || `HTTP ${res.status}`, trimmedKey),
+        });
+
+        if (payload?.code === "auth" || res.status === 401 || res.status === 403) {
+          return {
+            ok: false,
+            code: "auth",
+            message: getCleanHavynNotice("auth", opts.language),
+          };
+        }
+        if (payload?.code === "rate_limit" || res.status === 429) {
+          return {
+            ok: false,
+            code: "rate_limit",
+            message: getCleanHavynNotice("rate_limit", opts.language),
+            retryAfterSeconds: payload?.retryAfterSeconds ?? 20,
+          };
+        }
+        if (payload?.code === "timeout" || res.status === 504) {
+          return {
+            ok: false,
+            code: "timeout",
+            message: getCleanHavynNotice("timeout", opts.language),
+          };
+        }
+        return {
+          ok: false,
+          code: "server",
+          message: getCleanHavynNotice("server", opts.language),
+        };
+      }
+
+      const cleanText = sanitizeIdentityLeak((payload?.text || "").trim());
+      if (!cleanText) {
+        return {
+          ok: false,
+          code: "empty",
+          message: getCleanHavynNotice("empty", opts.language),
+        };
+      }
+
+      const serverCitations = Array.isArray(payload.citations) ? payload.citations : [];
+      const seenUrls = new Set<string>(serverCitations.map((c) => c.url));
+      const mergedCitations: Citation[] = [...serverCitations];
+      if (shouldFetchLiveWeb) {
+        for (const art of liveNews) {
+          if (art.link && !seenUrls.has(art.link)) {
+            seenUrls.add(art.link);
+            mergedCitations.push({ url: art.link, title: art.title });
+          }
+        }
+      }
+
+      return {
+        ok: true,
+        text: cleanText,
+        citations: shouldFetchLiveWeb ? mergedCitations.slice(0, 8) : [],
+        route: payload.route || routeTier,
+      };
+    } catch (err) {
+      if (opts.signal?.aborted) {
+        return { ok: false, code: "aborted", message: "" };
+      }
+      if (timedOut) {
+        console.error("[Havyn AI] /api/chat request timed out");
+        return {
+          ok: false,
+          code: "timeout",
+          message: getCleanHavynNotice("timeout", opts.language),
+        };
+      }
+      console.error("[Havyn AI] /api/chat network error:", {
+        error: redactSecret(err instanceof Error ? err.message : String(err), trimmedKey),
+      });
+      return {
+        ok: false,
+        code: "offline",
+        message: getOfflineNotice(opts.language),
+      };
+    } finally {
+      window.clearTimeout(timeoutId);
+      opts.signal?.removeEventListener("abort", onExternalAbort);
+    }
+  }
+
+  // NATIVE ANDROID APK ROUTE: Direct browser window.fetch to Google Gemini REST API
   const modelCandidates =
     opts.persona === "coder" && opts.mode !== "study"
       ? CODER_MODEL_CANDIDATES
       : DEFAULT_MODEL_CANDIDATES;
 
   let lastRateLimitRetry: number | undefined;
+  let lastHttpStatus: number | undefined;
+  let lastRawError = "";
   let sawRateLimit = false;
   let sawEmpty = false;
   let sawTimeout = false;
@@ -534,14 +738,19 @@ export async function requestHavynChat(opts: ChatRequestOptions): Promise<ChatRe
             body: JSON.stringify(requestBody),
             signal: attemptController.signal,
           });
-        } catch {
+        } catch (err) {
           if (opts.signal?.aborted) {
             return { ok: false, code: "aborted", message: "" };
           }
           if (timedOut) {
             sawTimeout = true;
+            lastRawError = "Request timed out after 45 seconds.";
             break; // Move to next fallback model
           }
+          console.error("[Havyn AI] Direct Gemini network failure:", {
+            model: modelName,
+            error: redactSecret(err instanceof Error ? err.message : String(err), trimmedKey),
+          });
           return {
             ok: false,
             code: "offline",
@@ -551,14 +760,20 @@ export async function requestHavynChat(opts: ChatRequestOptions): Promise<ChatRe
 
         try {
           data = (await res.json()) as RestGenerateContentResponse;
-        } catch {
+        } catch (err) {
           if (opts.signal?.aborted) {
             return { ok: false, code: "aborted", message: "" };
           }
           if (timedOut) {
             sawTimeout = true;
+            lastRawError = "Response parsing timed out.";
             break;
           }
+          lastHttpStatus = res.status;
+          lastRawError = redactSecret(
+            err instanceof Error ? err.message : `Unparseable response (HTTP ${res.status})`,
+            trimmedKey
+          );
           if (!res.ok) {
             if (useSearchTool) {
               await new Promise((r) => setTimeout(r, 200));
@@ -577,6 +792,8 @@ export async function requestHavynChat(opts: ChatRequestOptions): Promise<ChatRe
 
       if (!res.ok) {
         const rawErr = typeof data?.error?.message === "string" ? data.error.message.trim() : "";
+        lastHttpStatus = res.status;
+        lastRawError = redactSecret(rawErr || `HTTP ${res.status}`, trimmedKey);
 
         const isAuth =
           res.status === 401 ||
@@ -584,6 +801,11 @@ export async function requestHavynChat(opts: ChatRequestOptions): Promise<ChatRe
           /API_KEY_INVALID|PERMISSION_DENIED|invalid api key|API key not valid|unauthenticated/i.test(rawErr);
 
         if (isAuth) {
+          console.error("[Havyn AI] Direct Gemini auth failure:", {
+            model: modelName,
+            status: res.status,
+            error: lastRawError,
+          });
           return {
             ok: false,
             code: "auth",
@@ -610,13 +832,15 @@ export async function requestHavynChat(opts: ChatRequestOptions): Promise<ChatRe
           continue;
         }
 
-        // For 404 / deprecated model / 400 / 5xx, silently advance to next fallback model
+        // For 404 / deprecated model / 400 / 5xx, advance to next fallback model
         break;
       }
 
       const trimmedOutput = extractResponseText(data);
       if (!trimmedOutput) {
         sawEmpty = true;
+        lastHttpStatus = res.status;
+        lastRawError = "Model returned an empty response payload.";
         if (useSearchTool) continue; // Retry same model without search tool
         break; // Advance to next fallback model
       }
@@ -643,6 +867,12 @@ export async function requestHavynChat(opts: ChatRequestOptions): Promise<ChatRe
       };
     }
   }
+
+  console.error("[Havyn AI] All Gemini model candidates failed:", {
+    status: lastHttpStatus,
+    error: lastRawError || "Unknown upstream failure",
+    models: modelCandidates,
+  });
 
   if (sawRateLimit) {
     return {
