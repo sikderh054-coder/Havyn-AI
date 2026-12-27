@@ -2,14 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { StatusBar, Style } from "@capacitor/status-bar";
 import {
-  Archive,
-  BookOpen,
-  Languages,
-  MessageSquare,
-  Moon,
+  Check,
+  ChevronDown,
+  Menu,
   Plus,
   Settings,
-  Sun,
   Timer,
 } from "lucide-react";
 import {
@@ -17,6 +14,7 @@ import {
   AppTab,
   Attachment,
   BRAND,
+  CURRENT_APP_VERSION,
   ChatMessage,
   Language,
   Persona,
@@ -77,12 +75,14 @@ import { VoiceOrbModal } from "./components/VoiceOrbModal";
 import { ChatView } from "./components/ChatView";
 import { StudyLabView } from "./components/StudyLabView";
 import { VaultView } from "./components/VaultView";
+import { NavigationDrawer } from "./components/NavigationDrawer";
 import {
   AccountSuspendedOverlay,
   AppLockOverlay,
   DirectWarningModal,
   ForceUpdateOverlay,
   LiveNoticeBanner,
+  UpdateAvailableModal,
   UrgentBroadcastModal,
 } from "./components/CommandCenterOverlays";
 
@@ -138,7 +138,11 @@ export default function App() {
   const activeRevealFinishRef = useRef<(() => void) | null>(null);
   const lastHeartbeatAtRef = useRef<number>(0);
 
-  // Modals
+  // Modals & Menus
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [modeMenuOpen, setModeMenuOpen] = useState(false);
+  const modeMenuRef = useRef<HTMLDivElement>(null);
+  const [laterVersion, setLaterVersion] = useState<string>("");
   const [brandOpen, setBrandOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
@@ -150,7 +154,26 @@ export default function App() {
 
   const t = getStrings(language);
 
-  // Sync Tailwind dark class on <html>
+  // Close Havyn AI mode dropdown on outside click or Escape
+  useEffect(() => {
+    if (!modeMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (modeMenuRef.current && !modeMenuRef.current.contains(e.target as Node)) {
+        setModeMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setModeMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [modeMenuOpen]);
+
+  // Sync Tailwind dark class on <html> + StatusBar color
   useEffect(() => {
     const root = document.documentElement;
     if (theme === "dark") {
@@ -160,7 +183,13 @@ export default function App() {
     }
     savePref("theme", theme);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) metaTheme.setAttribute("content", theme === "dark" ? "#0C101D" : "#F2F4F8");
+    if (metaTheme) metaTheme.setAttribute("content", theme === "dark" ? "#0E0F12" : "#F9FAFB");
+
+    if (Capacitor.isNativePlatform()) {
+      StatusBar.setOverlaysWebView({ overlay: false }).catch(() => {});
+      StatusBar.setBackgroundColor({ color: theme === "dark" ? "#0E0F12" : "#F9FAFB" }).catch(() => {});
+      StatusBar.setStyle({ style: theme === "dark" ? Style.Dark : Style.Light }).catch(() => {});
+    }
   }, [theme]);
 
   useEffect(() => {
@@ -179,14 +208,6 @@ export default function App() {
     }, 1000);
     return () => window.clearTimeout(timer);
   }, [cooldownSeconds]);
-
-  // Configure native Android/iOS status bar so it never overlaps the header
-  useEffect(() => {
-    if (!Capacitor.isNativePlatform()) return;
-    StatusBar.setOverlaysWebView({ overlay: false }).catch(() => {});
-    StatusBar.setBackgroundColor({ color: "#090A0F" }).catch(() => {});
-    StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
-  }, []);
 
   // Initial encrypted boot load (Key + Vault + VIP flag + Native Device ID + Identity)
   useEffect(() => {
@@ -642,107 +663,132 @@ export default function App() {
       applyMessages(() => [...opts.history, placeholder]);
       setIsStreaming(true);
 
-      const result = await requestHavynChat({
-        apiKey,
-        messages: opts.history,
-        persona: opts.activePersona,
-        mode: opts.mode,
-        liveWeb: effectiveLiveWeb,
-        language,
-        remoteSystemNote: controls.remoteSystemNote,
-        signal: controller.signal,
-      });
+      let handoffToRevealTimer = false;
 
-      if (controller.signal.aborted) {
-        setIsStreaming(false);
-        return;
-      }
+      try {
+        const result = await requestHavynChat({
+          apiKey,
+          messages: opts.history,
+          persona: opts.activePersona,
+          mode: opts.mode,
+          liveWeb: effectiveLiveWeb,
+          language,
+          remoteSystemNote: controls.remoteSystemNote,
+          signal: controller.signal,
+        });
 
-      if (!result.ok) {
-        if (result.code === "aborted") {
-          setIsStreaming(false);
+        if (controller.signal.aborted) {
           return;
         }
-        if (result.code === "rate_limit" && result.retryAfterSeconds) {
-          setCooldownSeconds(result.retryAfterSeconds);
+
+        if (!result.ok) {
+          if (result.code === "aborted") {
+            return;
+          }
+          if (result.code === "rate_limit" && result.retryAfterSeconds) {
+            setCooldownSeconds(result.retryAfterSeconds);
+          }
+          const errorMsg: ChatMessage = {
+            ...placeholder,
+            text:
+              result.message ||
+              "An unexpected error occurred while contacting Neural Core. Please try again.",
+            error: true,
+          };
+          applyMessages(() => [...opts.history, errorMsg]);
+          return;
         }
-        const errorMsg: ChatMessage = {
+
+        // Increment daily outgoing message counter upon successful turn
+        setDailyUsed(incrementDailyMessageCount());
+
+        const fullText = result.text;
+        const finalMsg: ChatMessage = {
           ...placeholder,
-          text:
-            result.message ||
-            "An unexpected error occurred while contacting Neural Core. Please try again.",
-          error: true,
+          text: fullText,
+          citations: result.citations,
+          route: result.route,
         };
-        applyMessages(() => [...opts.history, errorMsg]);
-        setIsStreaming(false);
-        return;
-      }
 
-      // Increment daily outgoing message counter upon successful turn
-      setDailyUsed(incrementDailyMessageCount());
-
-      const fullText = result.text;
-      const finalMsg: ChatMessage = {
-        ...placeholder,
-        text: fullText,
-        citations: result.citations,
-        route: result.route,
-      };
-
-      // Immediately persist full response to encrypted Saved Vault so nothing is ever lost
-      const finalList = [...opts.history, finalMsg];
-      const firstUser = finalList.find((m) => m.role === "user");
-      const fallbackTitle = opts.mode === "study" ? t.tabStudy : t.tabChat;
-      persistVaultRecord({
-        id: opts.sessionId,
-        kind: opts.mode,
-        title: makeTitleFromText(
-          firstUser?.text || firstUser?.attachments?.[0]?.name || "",
-          fallbackTitle
-        ),
-        createdAt: firstUser?.createdAt || Date.now(),
-        updatedAt: Date.now(),
-        persona: opts.activePersona,
-        messages: finalList,
-      });
-
-      // Smooth client-side word-by-word typewriter reveal
-      const prefersReduced =
-        typeof window !== "undefined" &&
-        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-
-      if (prefersReduced || fullText.length <= 24) {
-        applyMessages(() => finalList);
-        setIsStreaming(false);
-        return;
-      }
-
-      const tokens = fullText.match(/\S+\s*/g) ?? [fullText];
-      const maxSteps = 55;
-      const wordsPerTick = Math.max(1, Math.ceil(tokens.length / maxSteps));
-      let cursor = 0;
-
-      const finishReveal = () => {
-        clearRevealTimer();
-        activeRevealFinishRef.current = null;
-        applyMessages(() => finalList);
-        setIsStreaming(false);
-      };
-
-      activeRevealFinishRef.current = finishReveal;
-
-      revealTimerRef.current = window.setInterval(() => {
-        cursor = Math.min(tokens.length, cursor + wordsPerTick);
-        const partial = tokens.slice(0, cursor).join("");
-        applyMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantId ? { ...m, text: partial, route: result.route } : m
-          )
-        );
-        if (cursor >= tokens.length) {
-          finishReveal();
+        // Immediately persist full response to encrypted Saved Vault so nothing is ever lost
+        const finalList = [...opts.history, finalMsg];
+        const firstUser = finalList.find((m) => m.role === "user");
+        const fallbackTitle = opts.mode === "study" ? t.tabStudy : t.tabChat;
+        try {
+          persistVaultRecord({
+            id: opts.sessionId,
+            kind: opts.mode,
+            title: makeTitleFromText(
+              firstUser?.text || firstUser?.attachments?.[0]?.name || "",
+              fallbackTitle
+            ),
+            createdAt: firstUser?.createdAt || Date.now(),
+            updatedAt: Date.now(),
+            persona: opts.activePersona,
+            messages: finalList,
+          });
+        } catch {
+          // Never block UI completion if storage write fails
         }
-      }, 24);
+
+        // Smooth client-side word-by-word typewriter reveal
+        const prefersReduced =
+          typeof window !== "undefined" &&
+          window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+        if (prefersReduced || fullText.length <= 24) {
+          applyMessages(() => finalList);
+          return;
+        }
+
+        const tokens = fullText.match(/\S+\s*/g) ?? [fullText];
+        const maxSteps = 55;
+        const wordsPerTick = Math.max(1, Math.ceil(tokens.length / maxSteps));
+        let cursor = 0;
+
+        const finishReveal = () => {
+          clearRevealTimer();
+          activeRevealFinishRef.current = null;
+          applyMessages(() => finalList);
+          setIsStreaming(false);
+        };
+
+        activeRevealFinishRef.current = finishReveal;
+
+        revealTimerRef.current = window.setInterval(() => {
+          try {
+            cursor = Math.min(tokens.length, cursor + wordsPerTick);
+            const partial = tokens.slice(0, cursor).join("");
+            applyMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId ? { ...m, text: partial, route: result.route } : m
+              )
+            );
+            if (cursor >= tokens.length) {
+              finishReveal();
+            }
+          } catch {
+            finishReveal();
+          }
+        }, 24);
+        handoffToRevealTimer = true;
+      } catch {
+        if (!controller.signal.aborted) {
+          const fallbackErrorMsg: ChatMessage = {
+            ...placeholder,
+            text:
+              language === "bn"
+                ? "Havyn AI নিউরাল কোর সাময়িকভাবে ব্যস্ত আছে। অনুগ্রহ করে একটু পর আবার চেষ্টা করুন।"
+                : "Havyn AI Neural Core is temporarily busy. Please tap Retry in a moment.",
+            error: true,
+          };
+          applyMessages(() => [...opts.history, fallbackErrorMsg]);
+        }
+      } finally {
+        if (!handoffToRevealTimer && abortRef.current === controller) {
+          setIsStreaming(false);
+        }
+      }
     },
     [
       apiKey,
@@ -947,16 +993,19 @@ export default function App() {
     setVault([]);
   };
 
-  const navTabs = useMemo(() => {
-    const items: Array<{ id: AppTab; label: string; Icon: typeof MessageSquare }> = [
-      { id: "chat", label: t.tabChat, Icon: MessageSquare },
-    ];
-    if (controls.features.studyLab) {
-      items.push({ id: "study", label: t.tabStudy, Icon: BookOpen });
-    }
-    items.push({ id: "vault", label: t.tabVault, Icon: Archive });
-    return items;
-  }, [controls.features.studyLab, t.tabChat, t.tabStudy, t.tabVault]);
+  const pendingAppUpdate = useMemo(() => {
+    const u = controls.appUpdate;
+    if (!u || !u.latestVersion) return null;
+    if (u.latestVersion.trim() === CURRENT_APP_VERSION) return null;
+    if (!u.forceUpdate && laterVersion === u.latestVersion.trim()) return null;
+    return u;
+  }, [controls.appUpdate, laterVersion]);
+
+  const personaOptions: Array<{ id: Persona; label: string }> = [
+    { id: "friendly", label: t.personaFriendly },
+    { id: "tutor", label: t.personaTutor },
+    { id: "coder", label: t.personaCoder },
+  ];
 
   // Render highest-priority blocking overlays (completely hides app UI underneath)
   const blockingOverlay = activeBan ? (
@@ -1029,67 +1078,95 @@ export default function App() {
     <div className="relative flex h-[100dvh] flex-col overflow-hidden">
       <AmbientBackdrop />
 
-      {/* Top Glass Header (Compact <= 54px, single-line, safe-area aware) */}
-      <header className="shrink-0 z-30 px-3 sm:px-6 pt-safe-header pb-1.5">
-        <div className="glass-panel mx-auto flex h-[52px] w-full max-w-6xl items-center justify-between gap-3 rounded-2xl px-2.5 sm:px-3.5">
-          {/* Frosted-Glass 'H' Havyn Logo Button opening Brand Modal */}
-          <button
-            type="button"
-            onClick={() => setBrandOpen(true)}
-            aria-label={t.aboutBrand}
-            className="inline-flex min-h-[40px] items-center gap-2.5 rounded-xl pr-2.5 text-left transition-opacity hover:opacity-85 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 dark:focus-visible:ring-white/40"
-          >
-            <HavynLogoMark size="sm" />
-            <span className="text-[15px] font-semibold tracking-tight text-slate-950 dark:text-white whitespace-nowrap shrink-0">
-              {BRAND.name}
-            </span>
-          </button>
+      {/* Minimal Gemini-Style Top Header */}
+      <header className="shrink-0 z-30 px-3 sm:px-5 pt-safe-header pb-1.5">
+        <div className="mx-auto flex h-12 w-full max-w-5xl items-center justify-between gap-2">
+          {/* Left: Hamburger Menu + "Havyn AI ⌄" Mode Dropdown */}
+          <div className="flex items-center gap-1.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              aria-label={t.menuLabel}
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-700 transition-colors hover:bg-slate-900/[0.06] hover:text-slate-950 dark:text-slate-300 dark:hover:bg-white/[0.08] dark:hover:text-white"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
 
-          {/* Compact Right Controls */}
-          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <div ref={modeMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setModeMenuOpen((o) => !o)}
+                aria-expanded={modeMenuOpen}
+                aria-haspopup="menu"
+                aria-label={t.modeSelectorLabel}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-3 text-left transition-colors hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.07] whitespace-nowrap"
+              >
+                <span className="text-[16px] font-semibold tracking-tight text-slate-950 dark:text-white">
+                  {BRAND.name}
+                </span>
+                <ChevronDown
+                  className={`h-4 w-4 text-slate-500 transition-transform duration-150 dark:text-slate-400 ${
+                    modeMenuOpen ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+
+              {modeMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label={t.modeSelectorLabel}
+                  className="animate-panel-in absolute left-0 top-full z-40 mt-1.5 w-48 rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-xl dark:border-white/[0.09] dark:bg-[#191B21]"
+                >
+                  {personaOptions.map((opt) => {
+                    const active = persona === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        onClick={() => {
+                          setPersona(opt.id);
+                          setActiveTab("chat");
+                          setModeMenuOpen(false);
+                        }}
+                        className={`flex min-h-[40px] w-full items-center justify-between rounded-xl px-3 text-xs font-medium transition-colors ${
+                          active
+                            ? "bg-slate-900/[0.06] text-slate-950 dark:bg-white/[0.1] dark:text-white"
+                            : "text-slate-700 hover:bg-slate-900/[0.04] dark:text-slate-300 dark:hover:bg-white/[0.06]"
+                        }`}
+                      >
+                        <span>{opt.label}</span>
+                        {active && <Check className="h-3.5 w-3.5 text-slate-900 dark:text-white" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Right: New Chat (+) & Settings (⚙️) */}
+          <div className="flex items-center gap-1 shrink-0">
             {cooldownSeconds > 0 && (
               <div
                 role="status"
                 aria-live="polite"
-                className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/12 px-2.5 text-[11px] font-semibold text-amber-800 dark:border-amber-300/30 dark:bg-amber-400/15 dark:text-amber-200 tabular-nums whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[30px] items-center gap-1 rounded-full bg-amber-500/12 px-2.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-400/15 dark:text-amber-200 tabular-nums whitespace-nowrap shrink-0"
               >
                 <Timer className="h-3 w-3 shrink-0" />
                 <span>{cooldownSeconds}s</span>
               </div>
             )}
 
-            {activeTab === "chat" && chatMessages.length > 0 && (
-              <button
-                type="button"
-                onClick={handleNewChat}
-                title={t.newChat}
-                aria-label={t.newChat}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-900/8 hover:text-slate-950 dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white whitespace-nowrap shrink-0"
-              >
-                <Plus className="h-4 w-4" />
-                <span className="hidden sm:inline">{t.newChat}</span>
-              </button>
-            )}
-
             <button
               type="button"
-              onClick={() => setLanguage((l) => (l === "en" ? "bn" : "en"))}
-              title={t.languageLabel}
-              aria-label={t.languageLabel}
-              className="inline-flex min-h-[38px] items-center gap-1 rounded-xl px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-900/8 hover:text-slate-950 dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white whitespace-nowrap shrink-0"
+              onClick={handleNewChat}
+              title={t.newChat}
+              aria-label={t.newChat}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full text-slate-700 transition-colors hover:bg-slate-900/[0.06] hover:text-slate-950 dark:text-slate-300 dark:hover:bg-white/[0.08] dark:hover:text-white shrink-0"
             >
-              <Languages className="h-3.5 w-3.5" />
-              <span>{language === "en" ? "বাংলা" : "EN"}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setTheme((th) => (th === "dark" ? "light" : "dark"))}
-              title={t.themeLabel}
-              aria-label={t.themeLabel}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-700 transition-colors hover:bg-slate-900/8 hover:text-slate-950 dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white shrink-0"
-            >
-              {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              <Plus className="h-5 w-5" />
             </button>
 
             <button
@@ -1097,9 +1174,9 @@ export default function App() {
               onClick={() => setSettingsOpen(true)}
               title={t.settings}
               aria-label={t.settings}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-700 transition-colors hover:bg-slate-900/8 hover:text-slate-950 dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white shrink-0"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full text-slate-700 transition-colors hover:bg-slate-900/[0.06] hover:text-slate-950 dark:text-slate-300 dark:hover:bg-white/[0.08] dark:hover:text-white shrink-0"
             >
-              <Settings className="h-4 w-4" />
+              <Settings className="h-[19px] w-[19px]" />
             </button>
           </div>
         </div>
@@ -1122,14 +1199,12 @@ export default function App() {
         {activeTab === "chat" && (
           <ChatView
             messages={chatMessages}
-            persona={persona}
             liveWeb={controls.features.liveWeb ? liveWeb : false}
             liveWebEnabled={controls.features.liveWeb}
             voiceModeEnabled={controls.features.voiceMode}
             language={language}
             isStreaming={isStreaming}
             cooldownSeconds={cooldownSeconds}
-            onChangePersona={setPersona}
             onToggleLiveWeb={() => setLiveWeb((w) => !w)}
             onSendMessage={handleSendChat}
             onStopStreaming={handleStopStreaming}
@@ -1175,37 +1250,25 @@ export default function App() {
         )}
       </main>
 
-      {/* Floating Frosted-Glass Bottom Dock (Dynamic 2 or 3 Tabs) */}
-      <nav
-        aria-label="Primary navigation"
-        className="shrink-0 z-30 flex justify-center px-4 pt-1 pb-safe"
-      >
-        <div
-          className={`glass-panel-strong inline-grid items-center gap-1 rounded-[24px] border-indigo-400/20 p-1.5 w-full max-w-[380px] dark:border-indigo-400/25 dark:shadow-[0_20px_50px_-14px_rgba(2,6,23,0.9),0_0_28px_-10px_rgba(34,211,238,0.22)] ${
-            navTabs.length === 2 ? "grid-cols-2" : "grid-cols-3"
-          }`}
-        >
-          {navTabs.map(({ id, label, Icon }) => {
-            const active = activeTab === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setActiveTab(id)}
-                aria-current={active ? "page" : undefined}
-                className={`inline-flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-[18px] px-2 text-[11px] font-medium transition-all duration-150 whitespace-nowrap ${
-                  active
-                    ? "border border-transparent bg-slate-950 text-white shadow-sm dark:border-cyan-300/35 dark:bg-gradient-to-br dark:from-indigo-500/85 dark:to-cyan-500/80 dark:text-white dark:shadow-[0_0_22px_-4px_rgba(34,211,238,0.5)]"
-                    : "text-slate-600 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white"
-                }`}
-              >
-                <Icon className="h-[17px] w-[17px]" strokeWidth={active ? 2.2 : 1.8} />
-                <span>{label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+      {/* Slide-out Navigation Sidebar Drawer */}
+      <NavigationDrawer
+        open={drawerOpen}
+        activeTab={activeTab}
+        studyLabEnabled={controls.features.studyLab}
+        language={language}
+        theme={theme}
+        history={vault}
+        activeSessionId={activeTab === "study" ? studyId : chatId}
+        onClose={() => setDrawerOpen(false)}
+        onSelectTab={setActiveTab}
+        onNewChat={handleNewChat}
+        onOpenRecord={handleOpenVaultRecord}
+        onDeleteRecord={handleDeleteVaultRecord}
+        onToggleTheme={() => setTheme((th) => (th === "dark" ? "light" : "dark"))}
+        onToggleLanguage={() => setLanguage((l) => (l === "en" ? "bn" : "en"))}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenBrand={() => setBrandOpen(true)}
+      />
 
       {/* One-Time Animated 3D Holographic VIP Welcome Pass with Name Registration */}
       {showVipModal && vipPass && (
@@ -1288,6 +1351,15 @@ export default function App() {
             onDismiss={(id) => setDismissedPopups(addDismissedPopupId(id))}
           />
         )}
+
+      {/* Automatic Firebase In-App Update Modal */}
+      {!activeBan && !isForceUpdateRequired && !appLockMode && pendingAppUpdate && (
+        <UpdateAvailableModal
+          update={pendingAppUpdate}
+          language={language}
+          onLater={() => setLaterVersion(pendingAppUpdate.latestVersion.trim())}
+        />
+      )}
     </div>
   );
 }

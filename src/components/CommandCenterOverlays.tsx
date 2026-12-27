@@ -16,7 +16,9 @@ import {
 } from "lucide-react";
 import {
   APP_VERSION,
+  AppUpdateInfo,
   BRAND,
+  CURRENT_APP_VERSION,
   Language,
   UrgentPopup,
   UserIdentity,
@@ -392,6 +394,102 @@ export function LiveNoticeBanner({
         >
           <X className="h-3.5 w-3.5" />
         </button>
+      </div>
+    </div>
+  );
+}
+
+/* 7. Automatic In-App Update Available Modal (from Firebase appUpdate object) */
+export function UpdateAvailableModal({
+  update,
+  language,
+  onLater,
+}: {
+  update: AppUpdateInfo;
+  language: Language;
+  onLater: () => void;
+}) {
+  const t = {
+    title: language === "bn" ? "নতুন আপডেট এসেছে" : "Update Available",
+    whatsNew: language === "bn" ? "নতুন যা থাকছে" : "What's New",
+    updateNow: language === "bn" ? "এখনই আপডেট করুন" : "Update Now",
+    later: language === "bn" ? "পরে" : "Later",
+  };
+  const safeDownloadUrl = safeExternalUrl(update.downloadUrl, BRAND.storeUrl);
+  const isForced = Boolean(update.forceUpdate);
+
+  return (
+    <div
+      className="fixed inset-0 z-[99998] flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t.title}
+    >
+      <div
+        className="absolute inset-0 bg-black/65 backdrop-blur-md"
+        onClick={!isForced ? onLater : undefined}
+        aria-hidden="true"
+      />
+      <div className="animate-panel-in relative z-10 w-full max-w-[420px] rounded-[28px] border border-slate-200/80 bg-white p-6 sm:p-7 text-slate-900 shadow-2xl dark:border-white/[0.08] dark:bg-[#16181F] dark:text-slate-100">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-indigo-500/12 text-indigo-600 dark:bg-indigo-400/15 dark:text-indigo-300">
+              <Download className="h-6 w-6" />
+            </div>
+            <div>
+              <h2 className="text-lg font-semibold tracking-tight text-slate-950 dark:text-white">
+                {t.title}
+              </h2>
+              <p className="mt-0.5 font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                v{CURRENT_APP_VERSION} → v{update.latestVersion}
+              </p>
+            </div>
+          </div>
+
+          {!isForced && (
+            <button
+              type="button"
+              onClick={onLater}
+              aria-label={t.later}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-900/6 dark:text-slate-400 dark:hover:bg-white/[0.08]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+
+        {update.releaseNotes && (
+          <div className="mt-4 rounded-2xl bg-slate-900/[0.04] p-4 dark:bg-white/[0.04]">
+            <div className="mb-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+              {t.whatsNew}
+            </div>
+            <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-200 whitespace-pre-wrap">
+              {update.releaseNotes}
+            </p>
+          </div>
+        )}
+
+        <div className="mt-6 flex flex-col gap-2 sm:flex-row-reverse">
+          <a
+            href={safeDownloadUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-full bg-slate-950 px-5 text-sm font-semibold text-white transition-transform hover:scale-[1.01] active:scale-[0.985] dark:bg-white dark:text-[#0E0F12]"
+          >
+            <span>{t.updateNow}</span>
+            <ArrowUpRight className="h-4 w-4" />
+          </a>
+
+          {!isForced && (
+            <button
+              type="button"
+              onClick={onLater}
+              className="inline-flex min-h-[46px] items-center justify-center rounded-full px-5 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-900/[0.05] hover:text-slate-950 dark:text-slate-300 dark:hover:bg-white/[0.07] dark:hover:text-white"
+            >
+              {t.later}
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

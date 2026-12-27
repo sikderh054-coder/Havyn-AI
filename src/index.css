@@ -6,27 +6,27 @@
     --havyn-font-sans: "Inter", "Hind Siliguri", system-ui, -apple-system, sans-serif;
     --havyn-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-    --havyn-bg: #F2F4F8;
-    --havyn-surface: rgba(255, 255, 255, 0.74);
-    --havyn-surface-elevated: rgba(255, 255, 255, 0.88);
-    --havyn-border: rgba(15, 23, 42, 0.10);
-    --havyn-border-strong: rgba(15, 23, 42, 0.18);
+    --havyn-bg: #F9FAFB;
+    --havyn-surface: rgba(255, 255, 255, 0.88);
+    --havyn-surface-elevated: rgba(255, 255, 255, 0.96);
+    --havyn-border: rgba(15, 23, 42, 0.08);
+    --havyn-border-strong: rgba(15, 23, 42, 0.12);
     --havyn-text: #0F172A;
-    --havyn-text-muted: #475569;
-    --havyn-accent: #0B1220;
+    --havyn-text-muted: #64748B;
+    --havyn-accent: #0F172A;
     --havyn-accent-fg: #FFFFFF;
   }
 
   .dark {
-    --havyn-bg: #0C101D;
-    --havyn-surface: rgba(18, 24, 42, 0.58);
-    --havyn-surface-elevated: rgba(23, 31, 54, 0.76);
-    --havyn-border: rgba(129, 140, 248, 0.20);
-    --havyn-border-strong: rgba(165, 180, 252, 0.26);
-    --havyn-text: #F8FAFC;
+    --havyn-bg: #0E0F12;
+    --havyn-surface: rgba(24, 26, 32, 0.82);
+    --havyn-surface-elevated: rgba(28, 30, 37, 0.94);
+    --havyn-border: rgba(255, 255, 255, 0.07);
+    --havyn-border-strong: rgba(255, 255, 255, 0.10);
+    --havyn-text: #F1F5F9;
     --havyn-text-muted: #94A3B8;
     --havyn-accent: #FFFFFF;
-    --havyn-accent-fg: #0C101D;
+    --havyn-accent-fg: #0E0F12;
   }
 
   html,
@@ -351,16 +351,10 @@
 .havyn-prose strong {
   font-weight: 600;
   color: #0f172a;
-  background: rgba(14, 116, 144, 0.08);
-  padding: 0.08rem 0.38rem;
-  border-radius: 0.375rem;
 }
 
 .dark .havyn-prose strong {
-  color: #ffffff; /* Pure crisp luminous white */
-  background: rgba(255, 255, 255, 0.06);
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
+  color: #ffffff;
 }
 
 .havyn-prose em {

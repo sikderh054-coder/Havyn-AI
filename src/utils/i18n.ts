@@ -126,6 +126,17 @@ const EN = {
   shareNative: "Share Image",
   shareRendering: "Rendering card...",
   shareFooterNote: "High-resolution branded image ready to share with friends.",
+  // Navigation Drawer & Minimal UI
+  menuLabel: "Navigation menu",
+  recentHistory: "Recent History",
+  noHistoryYet: "No recent chats yet",
+  uploadFileOption: "Upload photo or file",
+  liveWebOption: "Live Web search",
+  modeSelectorLabel: "Select tone",
+  updateAvailableTitle: "Update Available",
+  updateNowBtn: "Update Now",
+  updateLaterBtn: "Later",
+  whatsNewLabel: "What's New",
 };
 
 const BN: typeof EN = {
@@ -254,6 +265,17 @@ const BN: typeof EN = {
   shareNative: "শেয়ার করুন",
   shareRendering: "কার্ড তৈরি হচ্ছে...",
   shareFooterNote: "বন্ধুদের সাথে শেয়ার করার জন্য হাই-রেজোলিউশন ব্র্যান্ডেড ইমেজ প্রস্তুত।",
+  // Navigation Drawer & Minimal UI
+  menuLabel: "নেভিগেশন মেনু",
+  recentHistory: "সাম্প্রতিক ইতিহাস",
+  noHistoryYet: "এখনও কোনো চ্যাট ইতিহাস নেই",
+  uploadFileOption: "ছবি বা ফাইল আপলোড",
+  liveWebOption: "লাইভ ওয়েব সার্চ",
+  modeSelectorLabel: "মোড পরিবর্তন",
+  updateAvailableTitle: "নতুন আপডেট এসেছে",
+  updateNowBtn: "এখনই আপডেট করুন",
+  updateLaterBtn: "পরে",
+  whatsNewLabel: "নতুন যা থাকছে",
 };
 
 export function getStrings(lang: Language) {

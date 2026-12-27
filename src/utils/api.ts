@@ -1,10 +1,16 @@
-import { Attachment, ChatMessage, Citation, Language, Persona, RouteTier } from "../types/havyn";
+import { ChatMessage, Citation, Language, Persona, RouteTier } from "../types/havyn";
 
-const REQUEST_TIMEOUT_MS = 30000;
+const REQUEST_TIMEOUT_MS = 45000;
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
-const MODEL_CANDIDATES = [
-  "gemini-3.5-flash-lite",
-  "gemini-3-flash-preview",
+
+const DEFAULT_MODEL_CANDIDATES = [
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
+] as const;
+
+const CODER_MODEL_CANDIDATES = [
+  "gemini-2.5-pro",
+  "gemini-2.5-flash",
   "gemini-2.5-flash-lite",
 ] as const;
 
@@ -67,7 +73,7 @@ function getCleanHavynNotice(
       case "empty":
         return "Havyn AI এই প্রশ্নের উত্তর তৈরি করতে পারেনি। অনুগ্রহ করে আবার চেষ্টা করুন বা প্রশ্নটি অন্যভাবে লিখুন।";
       case "timeout":
-        return "অনুরোধটি ৩০ সেকেন্ডের বেশি সময় নিয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।";
+        return "অনুরোধটি প্রত্যাশার চেয়ে বেশি সময় নিয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।";
       case "server":
         return "Havyn AI নিউরাল কোর সাময়িকভাবে ব্যস্ত আছে। অনুগ্রহ করে একটু পর আবার চেষ্টা করুন।";
     }
@@ -80,7 +86,7 @@ function getCleanHavynNotice(
     case "empty":
       return "Havyn AI could not generate a response for this prompt. Please tap Retry or rephrase your message.";
     case "timeout":
-      return "The request took longer than 30 seconds and timed out. Please tap Retry.";
+      return "The request took too long and timed out. Please tap Retry.";
     case "server":
       return "Havyn AI Neural Core is temporarily busy. Please tap Retry in a moment.";
   }
@@ -160,7 +166,7 @@ async function fetchLiveNews(rawQuery: string): Promise<LiveNewsArticle[]> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 5500);
   try {
-    const res = await fetch(rss2JsonUrl, {
+    const res = await window.fetch(rss2JsonUrl, {
       signal: controller.signal,
       headers: { Accept: "application/json" },
     });
@@ -210,15 +216,51 @@ function buildSystemInstruction(persona: Persona, mode: "chat" | "study", langua
   return `${HAVYN_CORE_SYSTEM_INSTRUCTION}\n\n${PERSONA_INSTRUCTIONS[activeKey]}\n\n${langHint}`;
 }
 
-function buildRestContents(messages: ChatMessage[]) {
+interface RestPart {
+  text?: string;
+  thought?: boolean;
+  inline_data?: {
+    mime_type: string;
+    data: string;
+  };
+}
+
+interface RestContent {
+  role: "user" | "model";
+  parts: RestPart[];
+}
+
+interface RestGenerateContentResponse {
+  candidates?: Array<{
+    content?: {
+      parts?: RestPart[];
+    };
+    groundingMetadata?: {
+      groundingChunks?: Array<{
+        web?: {
+          uri?: string;
+          title?: string;
+        };
+      }>;
+    };
+    finishReason?: string;
+  }>;
+  error?: {
+    message?: string;
+    code?: number;
+    status?: string;
+  };
+}
+
+function buildRestContents(messages: ChatMessage[]): RestContent[] {
   const cleaned = messages
     .filter((m) => m && !m.error && (m.role === "user" || m.role === "assistant"))
     .slice(-24);
 
-  const normalized: Array<{ role: "user" | "model"; parts: Array<Record<string, unknown>> }> = [];
+  const normalized: RestContent[] = [];
 
   for (const msg of cleaned) {
-    const parts: Array<Record<string, unknown>> = [];
+    const parts: RestPart[] = [];
 
     if (msg.role === "user" && Array.isArray(msg.attachments)) {
       for (const att of msg.attachments.slice(0, 6)) {
@@ -270,19 +312,8 @@ function buildRestContents(messages: ChatMessage[]) {
   return normalized;
 }
 
-interface RestCandidateChunk {
-  candidates?: Array<{
-    content?: { parts?: Array<{ text?: string }> };
-    groundingMetadata?: {
-      groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
-    };
-    finishReason?: string;
-  }>;
-  error?: { message?: string; code?: number; status?: string };
-}
-
-function collectCitations(chunk: RestCandidateChunk, seen: Set<string>, out: Citation[]) {
-  const gChunks = chunk?.candidates?.[0]?.groundingMetadata?.groundingChunks;
+function collectCitations(data: RestGenerateContentResponse, seen: Set<string>, out: Citation[]) {
+  const gChunks = data?.candidates?.[0]?.groundingMetadata?.groundingChunks;
   if (!Array.isArray(gChunks)) return;
   for (const c of gChunks) {
     const uri = c?.web?.uri;
@@ -296,69 +327,20 @@ function collectCitations(chunk: RestCandidateChunk, seen: Set<string>, out: Cit
   }
 }
 
-async function parseSseStream(
-  res: Response
-): Promise<{ text: string; citations: Citation[]; finishReason?: string }> {
-  let fullText = "";
-  let finishReason: string | undefined;
-  const seenUrls = new Set<string>();
-  const citations: Citation[] = [];
+function extractResponseText(data: RestGenerateContentResponse): string {
+  const parts = data?.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts) || parts.length === 0) return "";
 
-  const handleJsonLine = (jsonStr: string) => {
-    const trimmed = jsonStr.trim();
-    if (!trimmed || trimmed === "[DONE]") return;
-    try {
-      const parsed = JSON.parse(trimmed) as RestCandidateChunk;
-      const cand = parsed?.candidates?.[0];
-      if (cand?.finishReason) finishReason = cand.finishReason;
-      const parts = cand?.content?.parts;
-      if (Array.isArray(parts)) {
-        for (const p of parts) {
-          if (typeof p?.text === "string") {
-            fullText += p.text;
-          }
-        }
-      }
-      collectCitations(parsed, seenUrls, citations);
-    } catch {
-      // Ignore partial or malformed keepalive event lines
-    }
-  };
-
-  if (res.body && typeof res.body.getReader === "function") {
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder("utf-8");
-    let buffer = "";
-
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() ?? "";
-      for (const line of lines) {
-        if (line.startsWith("data:")) {
-          handleJsonLine(line.slice(5));
-        }
-      }
-    }
-
-    buffer += decoder.decode();
-    for (const line of buffer.split(/\r?\n/)) {
-      if (line.startsWith("data:")) {
-        handleJsonLine(line.slice(5));
-      }
-    }
-  } else {
-    const rawText = await res.text();
-    for (const line of rawText.split(/\r?\n/)) {
-      if (line.startsWith("data:")) {
-        handleJsonLine(line.slice(5));
-      }
+  let combined = "";
+  for (const part of parts) {
+    if (!part?.thought && typeof part?.text === "string") {
+      combined += part.text;
     }
   }
+  if (combined.trim()) return combined.trim();
 
-  return { text: fullText.trim(), citations, finishReason };
+  const firstText = parts[0]?.text;
+  return typeof firstText === "string" ? firstText.trim() : "";
 }
 
 function extractRetryAfterSeconds(message: string): number {
@@ -382,7 +364,7 @@ export async function validateApiKey(apiKey: string): Promise<{ valid: boolean; 
     };
   }
   try {
-    const res = await fetch(`${GEMINI_API_BASE}?key=${encodeURIComponent(trimmedKey)}`, {
+    const res = await window.fetch(`${GEMINI_API_BASE}?key=${encodeURIComponent(trimmedKey)}`, {
       method: "GET",
     });
     if (res.ok) {
@@ -502,13 +484,18 @@ export async function requestHavynChat(opts: ChatRequestOptions): Promise<ChatRe
     ? "vision"
     : "standard";
 
+  const modelCandidates =
+    opts.persona === "coder" && opts.mode !== "study"
+      ? CODER_MODEL_CANDIDATES
+      : DEFAULT_MODEL_CANDIDATES;
+
   let lastRateLimitRetry: number | undefined;
   let sawRateLimit = false;
   let sawEmpty = false;
   let sawTimeout = false;
 
-  for (const modelName of MODEL_CANDIDATES) {
-    const streamEndpoint = `${GEMINI_API_BASE}/${modelName}:streamGenerateContent?alt=sse&key=${encodeURIComponent(
+  for (const modelName of modelCandidates) {
+    const endpoint = `${GEMINI_API_BASE}/${modelName}:generateContent?key=${encodeURIComponent(
       trimmedKey
     )}`;
 
@@ -538,50 +525,63 @@ export async function requestHavynChat(opts: ChatRequestOptions): Promise<ChatRe
       };
 
       let res: Response;
+      let data: RestGenerateContentResponse;
       try {
-        res = await fetch(streamEndpoint, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(requestBody),
-          signal: attemptController.signal,
-        });
-      } catch {
+        try {
+          res = await window.fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(requestBody),
+            signal: attemptController.signal,
+          });
+        } catch {
+          if (opts.signal?.aborted) {
+            return { ok: false, code: "aborted", message: "" };
+          }
+          if (timedOut) {
+            sawTimeout = true;
+            break; // Move to next fallback model
+          }
+          return {
+            ok: false,
+            code: "offline",
+            message: getOfflineNotice(opts.language),
+          };
+        }
+
+        try {
+          data = (await res.json()) as RestGenerateContentResponse;
+        } catch {
+          if (opts.signal?.aborted) {
+            return { ok: false, code: "aborted", message: "" };
+          }
+          if (timedOut) {
+            sawTimeout = true;
+            break;
+          }
+          if (!res.ok) {
+            if (useSearchTool) {
+              await new Promise((r) => setTimeout(r, 200));
+              continue;
+            }
+            break;
+          }
+          sawEmpty = true;
+          if (useSearchTool) continue;
+          break;
+        }
+      } finally {
         window.clearTimeout(timeoutId);
         opts.signal?.removeEventListener("abort", onExternalAbort);
-
-        if (opts.signal?.aborted) {
-          return { ok: false, code: "aborted", message: "" };
-        }
-        if (timedOut) {
-          sawTimeout = true;
-          break; // Move to next fallback model
-        }
-        // Immediately return friendly offline notice on network drop
-        return {
-          ok: false,
-          code: "offline",
-          message: getOfflineNotice(opts.language),
-        };
       }
 
       if (!res.ok) {
-        let rawErr = "";
-        try {
-          const errJson = (await res.json()) as { error?: { message?: string } };
-          if (typeof errJson?.error?.message === "string") {
-            rawErr = errJson.error.message.trim();
-          }
-        } catch {
-          rawErr = "";
-        }
-
-        window.clearTimeout(timeoutId);
-        opts.signal?.removeEventListener("abort", onExternalAbort);
+        const rawErr = typeof data?.error?.message === "string" ? data.error.message.trim() : "";
 
         const isAuth =
           res.status === 401 ||
           res.status === 403 ||
-          /API_KEY_INVALID|PERMISSION_DENIED|invalid api key|unauthenticated/i.test(rawErr);
+          /API_KEY_INVALID|PERMISSION_DENIED|invalid api key|API key not valid|unauthenticated/i.test(rawErr);
 
         if (isAuth) {
           return {
@@ -614,44 +614,23 @@ export async function requestHavynChat(opts: ChatRequestOptions): Promise<ChatRe
         break;
       }
 
-      let parsed: { text: string; citations: Citation[]; finishReason?: string };
-      try {
-        parsed = await parseSseStream(res);
-      } catch {
-        window.clearTimeout(timeoutId);
-        opts.signal?.removeEventListener("abort", onExternalAbort);
-
-        if (opts.signal?.aborted) {
-          return { ok: false, code: "aborted", message: "" };
-        }
-        if (timedOut) {
-          sawTimeout = true;
-          break;
-        }
-        return {
-          ok: false,
-          code: "offline",
-          message: getOfflineNotice(opts.language),
-        };
-      }
-
-      window.clearTimeout(timeoutId);
-      opts.signal?.removeEventListener("abort", onExternalAbort);
-
-      if (!parsed.text) {
+      const trimmedOutput = extractResponseText(data);
+      if (!trimmedOutput) {
         sawEmpty = true;
         if (useSearchTool) continue; // Retry same model without search tool
         break; // Advance to next fallback model
       }
 
-      const cleanedText = sanitizeIdentityLeak(parsed.text);
-      const seenUrls = new Set<string>(parsed.citations.map((c) => c.url));
-      const mergedCitations: Citation[] = [...parsed.citations];
+      const cleanedText = sanitizeIdentityLeak(trimmedOutput);
+      const seenUrls = new Set<string>();
+      const citations: Citation[] = [];
+      collectCitations(data, seenUrls, citations);
+
       if (shouldFetchLiveWeb) {
         for (const art of liveNews) {
           if (art.link && !seenUrls.has(art.link)) {
             seenUrls.add(art.link);
-            mergedCitations.push({ url: art.link, title: art.title });
+            citations.push({ url: art.link, title: art.title });
           }
         }
       }
@@ -659,7 +638,7 @@ export async function requestHavynChat(opts: ChatRequestOptions): Promise<ChatRe
       return {
         ok: true,
         text: cleanedText,
-        citations: shouldFetchLiveWeb ? mergedCitations.slice(0, 8) : [],
+        citations: shouldFetchLiveWeb ? citations.slice(0, 8) : [],
         route: routeTier,
       };
     }

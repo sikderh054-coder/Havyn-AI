@@ -164,31 +164,46 @@ export function VoiceOrbModal({
       const controller = new AbortController();
       abortRef.current = controller;
 
-      const result = await requestHavynChat({
-        apiKey,
-        messages: [...messages.slice(-12), userMsg],
-        persona,
-        mode: "chat",
-        liveWeb,
-        language: voiceLang === "bn-BD" ? "bn" : "en",
-        remoteSystemNote,
-        signal: controller.signal,
-      });
+      let handoffToSpeech = false;
+      try {
+        const result = await requestHavynChat({
+          apiKey,
+          messages: [...messages.slice(-12), userMsg],
+          persona,
+          mode: "chat",
+          liveWeb,
+          language: voiceLang === "bn-BD" ? "bn" : "en",
+          remoteSystemNote,
+          signal: controller.signal,
+        });
 
-      if (!activeRef.current) return;
+        if (!activeRef.current) return;
 
-      if (!result.ok) {
-        if (result.code !== "aborted") {
-          setErrorMsg(result.message);
+        if (!result.ok) {
+          if (result.code !== "aborted") {
+            setErrorMsg(result.message);
+          }
+          return;
         }
-        setStatus("idle");
-        return;
-      }
 
-      onMessageSent?.();
-      setReplyPreview(result.text);
-      onAppendVoiceTurn(spokenText.trim(), result.text);
-      speakText(result.text);
+        onMessageSent?.();
+        setReplyPreview(result.text);
+        onAppendVoiceTurn(spokenText.trim(), result.text);
+        handoffToSpeech = true;
+        speakText(result.text);
+      } catch {
+        if (activeRef.current && !controller.signal.aborted) {
+          setErrorMsg(
+            voiceLang === "bn-BD"
+              ? "Havyn AI নিউরাল কোর সাময়িকভাবে ব্যস্ত আছে। আবার চেষ্টা করুন।"
+              : "Havyn AI Neural Core is temporarily busy. Please try again."
+          );
+        }
+      } finally {
+        if (activeRef.current && !handoffToSpeech) {
+          setStatus("idle");
+        }
+      }
     },
     [
       apiKey,

@@ -5,7 +5,8 @@ export type Persona = "friendly" | "tutor" | "coder";
 export type RouteTier = "standard" | "vision" | "web" | "turbo";
 
 export const APP_ID = "havyn-ai" as const;
-export const APP_VERSION = "1.0.0" as const;
+export const CURRENT_APP_VERSION = "2.0" as const;
+export const APP_VERSION = CURRENT_APP_VERSION;
 export const REMOTE_CONTROLS_BASE_URL =
   "https://raw.githubusercontent.com/sikderh054-coder/Havyn-Store/main/public/app-controls.json" as const;
 export const FIREBASE_RTDB_BASE_URL =
@@ -99,6 +100,13 @@ export interface UrgentPopup {
   message: string;
 }
 
+export interface AppUpdateInfo {
+  latestVersion: string;
+  downloadUrl: string;
+  releaseNotes?: string;
+  forceUpdate?: boolean;
+}
+
 export interface RemoteAppControls {
   appEnabled: boolean;
   maintenanceMode: boolean;
@@ -113,6 +121,7 @@ export interface RemoteAppControls {
   features: RemoteFeatures;
   noticeBanner?: string;
   urgentPopup?: UrgentPopup | null;
+  appUpdate?: AppUpdateInfo | null;
   remoteSystemNote?: string;
   dailyMessageLimit: number;
 }

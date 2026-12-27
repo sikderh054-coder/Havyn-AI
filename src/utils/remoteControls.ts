@@ -23,6 +23,7 @@ export const DEFAULT_REMOTE_CONTROLS: RemoteAppControls = {
   },
   noticeBanner: "",
   urgentPopup: null,
+  appUpdate: null,
   remoteSystemNote: "",
   dailyMessageLimit: 0,
 };
@@ -234,6 +235,31 @@ function parseControlsEntry(raw: unknown): RemoteAppControls | null {
       ? entry.lockMessage.trim()
       : undefined;
 
+  const appUpdateRaw =
+    entry.appUpdate && typeof entry.appUpdate === "object"
+      ? (entry.appUpdate as Record<string, unknown>)
+      : null;
+
+  const latestVersion =
+    appUpdateRaw && typeof appUpdateRaw.latestVersion === "string"
+      ? appUpdateRaw.latestVersion.trim()
+      : "";
+
+  const appUpdate = latestVersion
+    ? {
+        latestVersion,
+        downloadUrl:
+          appUpdateRaw && typeof appUpdateRaw.downloadUrl === "string" && appUpdateRaw.downloadUrl.trim()
+            ? appUpdateRaw.downloadUrl.trim()
+            : BRAND.storeUrl,
+        releaseNotes:
+          appUpdateRaw && typeof appUpdateRaw.releaseNotes === "string" && appUpdateRaw.releaseNotes.trim()
+            ? appUpdateRaw.releaseNotes.trim()
+            : undefined,
+        forceUpdate: Boolean(appUpdateRaw && appUpdateRaw.forceUpdate === true),
+      }
+    : null;
+
   return {
     appEnabled: entry.appEnabled !== false,
     maintenanceMode: entry.maintenanceMode === true,
@@ -256,6 +282,7 @@ function parseControlsEntry(raw: unknown): RemoteAppControls | null {
     },
     noticeBanner: parseNoticeBanner(entry),
     urgentPopup,
+    appUpdate,
     remoteSystemNote:
       typeof entry.remoteSystemNote === "string" ? entry.remoteSystemNote.trim() : "",
     dailyMessageLimit,

@@ -1,7 +1,6 @@
 import express from "express";
 import path from "path";
 import fs from "fs";
-import { GoogleGenAI } from "@google/genai";
 import { fileURLToPath } from "url";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -70,13 +69,6 @@ function getValidatedKey(req: express.Request): string | null {
   if (trimmed.length < 20 || trimmed.length > 256) return null;
   if (/[\r\n\0]/.test(trimmed)) return null;
   return trimmed;
-}
-
-function createClient(apiKey: string): GoogleGenAI {
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { "User-Agent": "aistudio-build" } },
-  });
 }
 
 // Guard against accidental self-identification leaks without breaking valid coding answers
@@ -163,8 +155,8 @@ function buildGenerateContents(messages: IncomingMessage[]) {
 
         if (att.mimeType.startsWith("image/") || att.mimeType === "application/pdf") {
           parts.push({
-            inlineData: {
-              mimeType: att.mimeType,
+            inline_data: {
+              mime_type: att.mimeType,
               data: cleanData,
             },
           });
@@ -277,7 +269,7 @@ function extractResponseText(response: unknown): { text: string; finishReason?: 
   const resObj = response as {
     text?: string;
     candidates?: Array<{
-      content?: { parts?: Array<{ text?: string }> };
+      content?: { parts?: Array<{ text?: string; thought?: boolean }> };
       finishReason?: string;
     }>;
   };
@@ -290,6 +282,7 @@ function extractResponseText(response: unknown): { text: string; finishReason?: 
   const parts = resObj?.candidates?.[0]?.content?.parts;
   if (Array.isArray(parts)) {
     const joined = parts
+      .filter((p) => !p?.thought)
       .map((p) => (typeof p?.text === "string" ? p.text : ""))
       .join("")
       .trim();
@@ -511,31 +504,47 @@ app.post("/api/chat", async (req, res) => {
   }
 
   const routeTier = shouldFetchLiveWeb ? "web" : hasMedia || mode === "study" ? "vision" : "standard";
-  const ai = createClient(apiKey);
-  const modelCandidates = [
-    "gemini-3.5-flash-lite",
-    "gemini-3-flash-preview",
-    "gemini-2.5-flash-lite",
-  ];
+  const modelCandidates =
+    persona === "coder" && mode !== "study"
+      ? ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"]
+      : ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
   let lastErr: unknown = null;
   let sawRateLimit = false;
 
   for (const modelName of modelCandidates) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(
+      apiKey
+    )}`;
     const toolModes = shouldFetchLiveWeb ? [true, false] : [false];
     for (const tryWithSearchTool of toolModes) {
+      const controller = new AbortController();
+      const timeoutTimer = setTimeout(() => controller.abort(), 30000);
       try {
-        const response = await withTimeout(
-          ai.models.generateContent({
-            model: modelName,
-            contents: contents as unknown as Parameters<typeof ai.models.generateContent>[0]["contents"],
-            config: {
-              systemInstruction,
-              ...(tryWithSearchTool ? { tools: [{ googleSearch: {} }] } : {}),
-            },
+        const apiRes = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            system_instruction: { parts: [{ text: systemInstruction }] },
+            contents,
+            ...(tryWithSearchTool ? { tools: [{ google_search: {} }] } : {}),
           }),
-          30000,
-          "Neural Core request"
-        );
+        });
+
+        const response = (await apiRes.json().catch(() => ({}))) as {
+          candidates?: Array<{
+            content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+            groundingMetadata?: { groundingChunks?: Array<{ web?: { uri?: string; title?: string } }> };
+            finishReason?: string;
+          }>;
+          error?: { message?: string; code?: number; status?: string };
+        };
+
+        if (!apiRes.ok) {
+          const errObj = new Error(response?.error?.message || `HTTP ${apiRes.status}`) as Error & { status?: number };
+          errObj.status = apiRes.status;
+          throw errObj;
+        }
 
         const { text } = extractResponseText(response);
         if (!text) {
@@ -583,6 +592,8 @@ app.post("/api/chat", async (req, res) => {
           continue;
         }
         break;
+      } finally {
+        clearTimeout(timeoutTimer);
       }
     }
   }

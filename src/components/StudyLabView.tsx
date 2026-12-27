@@ -329,7 +329,7 @@ export function StudyLabView({
                   if (isUser) {
                     return (
                       <div key={msg.id} className="flex justify-end">
-                        <div className="max-w-[88%] rounded-2xl rounded-br-sm bg-slate-950 px-4 py-2.5 text-sm text-white dark:bg-white/[0.12] dark:text-white">
+                        <div className="max-w-[88%] rounded-[22px] rounded-br-md bg-slate-900/[0.065] px-4 py-2.5 text-sm text-slate-900 dark:bg-[#22242B] dark:text-slate-100">
                           {msg.text}
                         </div>
                       </div>
@@ -338,86 +338,77 @@ export function StudyLabView({
                   const prevQ = idx > 0 ? messages[idx - 1]?.text || "" : "";
                   const isActive = isStreaming && idx === messages.length - 1;
                   return (
-                    <div key={msg.id} className="space-y-2.5">
-                      <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                        <HavynLogoMark size="sm" />
-                        <span className="font-semibold text-slate-900 dark:text-white">Havyn Study Lab</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{t.routeStandard}</span>
-                      </div>
-                      <div
-                        className={`overflow-hidden rounded-3xl rounded-tl-md border backdrop-blur-2xl transition-colors ${
-                          msg.error
-                            ? "border-rose-500/35 bg-rose-500/[0.08] text-rose-800 dark:text-rose-200"
-                            : "havyn-editorial-card border-cyan-600/20 dark:border-cyan-400/20"
-                        }`}
-                      >
-                        <div className="p-4 sm:p-5">
-                          {isActive && !msg.text ? (
-                            <NeuralThinking label={t.thinkingText} />
-                          ) : msg.text ? (
-                            msg.error ? (
-                              <div className="space-y-3">
-                                <p className="text-sm leading-relaxed whitespace-pre-wrap">{msg.text}</p>
-                                <button
-                                  type="button"
-                                  onClick={() => onRetryMessage(msg.id)}
-                                  disabled={cooldownSeconds > 0 || isStreaming}
-                                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 text-xs font-semibold text-white transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
-                                >
-                                  <RefreshCw className="h-3.5 w-3.5" />
-                                  <span>{t.retry}</span>
-                                </button>
-                              </div>
-                            ) : (
-                              <MarkdownRenderer content={msg.text} />
-                            )
-                          ) : (
-                            <div className="space-y-3">
-                              <p className="text-sm leading-relaxed text-rose-700 dark:text-rose-300">
-                                No solution text was received. Please tap Retry.
-                              </p>
+                    <div key={msg.id} className="flex items-start gap-3">
+                      <HavynLogoMark size="sm" className="mt-0.5 shrink-0" />
+                      <div className="min-w-0 flex-1 space-y-2">
+                        {isActive && !msg.text ? (
+                          <NeuralThinking label={t.thinkingText} />
+                        ) : msg.text ? (
+                          msg.error ? (
+                            <div className="space-y-3 rounded-2xl bg-rose-500/[0.08] px-4 py-3.5 text-rose-800 dark:text-rose-200">
+                              <p className="text-sm leading-relaxed whitespace-pre-wrap">{msg.text}</p>
                               <button
                                 type="button"
                                 onClick={() => onRetryMessage(msg.id)}
                                 disabled={cooldownSeconds > 0 || isStreaming}
-                                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 text-xs font-semibold text-white transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
+                                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-rose-600 px-4 text-xs font-semibold text-white transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
                               >
                                 <RefreshCw className="h-3.5 w-3.5" />
                                 <span>{t.retry}</span>
                               </button>
                             </div>
-                          )}
-                        </div>
+                          ) : (
+                            <MarkdownRenderer content={msg.text} />
+                          )
+                        ) : (
+                          <div className="space-y-3 rounded-2xl bg-rose-500/[0.08] px-4 py-3.5">
+                            <p className="text-sm leading-relaxed text-rose-700 dark:text-rose-300">
+                              No solution text was received. Please tap Retry.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => onRetryMessage(msg.id)}
+                              disabled={cooldownSeconds > 0 || isStreaming}
+                              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-rose-600 px-4 text-xs font-semibold text-white transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
+                            >
+                              <RefreshCw className="h-3.5 w-3.5" />
+                              <span>{t.retry}</span>
+                            </button>
+                          </div>
+                        )}
+
                         {msg.text && !msg.error && !isActive && (
-                          <div className="flex flex-wrap items-center gap-1 border-t border-slate-900/8 bg-slate-900/[0.025] px-3 py-2 dark:border-white/[0.08] dark:bg-white/[0.025]">
+                          <div className="flex items-center gap-1 pt-0.5">
                             <button
                               type="button"
                               onClick={() => handleCopy(msg.id, msg.text)}
-                              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-900/8 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-white"
+                              title={copiedId === msg.id ? t.copied : t.copy}
+                              aria-label={copiedId === msg.id ? t.copied : t.copy}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-900/[0.06] hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.08] dark:hover:text-white"
                             >
-                              {copiedId === msg.id ? <Check className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-300" /> : <Copy className="h-3.5 w-3.5" />}
-                              <span>{copiedId === msg.id ? t.copied : t.copy}</span>
+                              {copiedId === msg.id ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                             </button>
                             <button
                               type="button"
                               onClick={() => handleToggleSpeak(msg.id, msg.text)}
-                              className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium transition-colors ${
+                              title={speakingId === msg.id ? t.stopListen : t.listen}
+                              aria-label={speakingId === msg.id ? t.stopListen : t.listen}
+                              className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
                                 speakingId === msg.id
-                                  ? "bg-cyan-500/15 text-cyan-700 dark:bg-cyan-400/20 dark:text-cyan-200"
-                                  : "text-slate-600 hover:bg-slate-900/8 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-white"
+                                  ? "bg-slate-900/[0.08] text-slate-950 dark:bg-white/[0.14] dark:text-white"
+                                  : "text-slate-500 hover:bg-slate-900/[0.06] hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.08] dark:hover:text-white"
                               }`}
                             >
                               {speakingId === msg.id ? <Square className="h-3 w-3 fill-current" /> : <Volume2 className="h-3.5 w-3.5" />}
-                              <span>{speakingId === msg.id ? t.stopListen : t.listen}</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => onOpenShareCard(prevQ, msg.text)}
-                              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-900/8 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-white"
+                              title={t.shareCard}
+                              aria-label={t.shareCard}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-900/[0.06] hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.08] dark:hover:text-white"
                             >
                               <Share2 className="h-3.5 w-3.5" />
-                              <span>{t.shareCard}</span>
                             </button>
                           </div>
                         )}
